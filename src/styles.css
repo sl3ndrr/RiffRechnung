@@ -806,9 +806,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .reduce-motion, .reduce-motion::before, .reduce-motion::after, .reduce-motion *, .reduce-motion *::before, .reduce-motion *::after { scroll-behavior: auto !important; animation-duration: 0ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0ms !important; transition-delay: 0ms !important; }
 .reduce-motion .toast__progress { display: none; }
 .reduce-motion :is(.button, .icon-button, .toast button):active:not(:disabled) { transform: none; }
-.reduce-motion :is(.modal, .toast, .invoice-kebab-menu) { box-shadow: none; }
+.reduce-motion :is(.surface, .modal, .toast, .invoice-kebab-menu) { box-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
-  :is(.modal, .toast, .invoice-kebab-menu) { box-shadow: none; }
+  :is(.surface, .modal, .toast, .invoice-kebab-menu) { box-shadow: none; }
 }
 
 :is(.print-root, .invoice-paper, .print-root *, .invoice-paper *),
