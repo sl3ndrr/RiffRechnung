@@ -35,6 +35,7 @@ interface HeaderVisual {
 class InvoiceWorkspace extends Component<InvoiceWorkspaceProps, { visual: HeaderVisual | null; sequence: number }> {
   private root = createRef<HTMLDivElement>()
   private timer = 0
+  private layoutObserver?: ResizeObserver
   state = { visual: null as HeaderVisual | null, sequence: 0 }
 
   getSnapshotBeforeUpdate(previous: InvoiceWorkspaceProps): HeaderVisual | null {
@@ -58,10 +59,16 @@ class InvoiceWorkspace extends Component<InvoiceWorkspaceProps, { visual: Header
       this.stopWatching()
       if (this.state.visual || visual) this.setState(({ sequence }) => ({ visual, sequence: sequence + 1 }))
       if (visual && this.root.current) {
-        const duration = Number.parseFloat(getComputedStyle(this.root.current).getPropertyValue('--motion-fast'))
+        const workspace = this.root.current
+        const duration = Number.parseFloat(getComputedStyle(workspace).getPropertyValue('--motion-fast'))
+        const { width, height } = workspace.getBoundingClientRect()
         this.timer = window.setTimeout(this.discardVisual, duration)
         window.addEventListener('scroll', this.discardVisual, true)
         window.addEventListener('resize', this.discardVisual)
+        this.layoutObserver = new ResizeObserver(([{ contentRect }]) => {
+          if (Math.abs(contentRect.width - width) > 1 || Math.abs(contentRect.height - height) > 1) this.discardVisual()
+        })
+        this.layoutObserver.observe(workspace)
       }
     }
   }
@@ -72,6 +79,8 @@ class InvoiceWorkspace extends Component<InvoiceWorkspaceProps, { visual: Header
 
   private stopWatching() {
     window.clearTimeout(this.timer)
+    this.layoutObserver?.disconnect()
+    this.layoutObserver = undefined
     window.removeEventListener('scroll', this.discardVisual, true)
     window.removeEventListener('resize', this.discardVisual)
   }
@@ -124,7 +133,7 @@ export function Invoices({ state, visible, listRequest, onNavigate, onLoadDemo, 
   const [showArchived, setShowArchived] = useState(false)
   const [compactList, setCompactList] = useState(() => window.matchMedia('(max-width: 640px)').matches)
   const invoices = useMemo(() => selectedInvoices(state), [state])
-  const [status, setStatus] = useState<'all' | 'unpaid' | InvoiceStatus>('all')
+  const [status, setStatus] = useState<'all' | 'unpaid' | InvoiceStatus>(listRequest?.status ?? 'all')
   const [year, setYear] = useState('all')
   const [month, setMonth] = useState('all')
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({})
@@ -151,7 +160,7 @@ export function Invoices({ state, visible, listRequest, onNavigate, onLoadDemo, 
   useLayoutEffect(() => {
     if (!listRequest) return
     resetFilters(listRequest.status)
-    setCollapsedMonths({})
+    setCollapsedMonths((current) => Object.keys(current).length ? {} : current)
     detailTriggerRef.current = null
     lastScrollTop.current = 0
     if (listScroll.current) listScroll.current.scrollTop = 0
@@ -289,6 +298,7 @@ export function Invoices({ state, visible, listRequest, onNavigate, onLoadDemo, 
 
   const openDetails = useCallback((invoice: Invoice, trigger: HTMLElement | null) => {
     cancelAnimationFrame(returnFrame.current)
+    setEntering(false)
     detailTriggerRef.current = trigger
     onSelect(invoice.id)
   }, [onSelect])

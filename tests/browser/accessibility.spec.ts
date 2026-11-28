@@ -448,7 +448,10 @@ test('Bildschirmflächen, Feldgrenzen und Disclosure-Fokus erfüllen die Kontras
 }) => {
   await seed(page, dashboardFixture())
   for (const theme of ['light', 'dark'] as const) {
-    await page.locator('.theme-switch').getByRole('radio', { name: theme === 'light' ? 'Hell' : 'Dunkel' }).click()
+    await page
+      .locator('.theme-switch')
+      .getByRole('radio', { name: theme === 'light' ? 'Hell' : 'Dunkel' })
+      .click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     const primaryNav = page.getByRole('navigation', { name: 'Hauptnavigation' })
     await primaryNav.getByRole('button', { name: 'Rechnungen', exact: true }).click()

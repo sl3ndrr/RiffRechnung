@@ -821,7 +821,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   rotate: none !important;
   scale: none !important;
 }
-:is(.print-root, .invoice-paper) :is(.motion-fade, [data-motion]:not([data-motion='exit'])) { opacity: 1 !important; clip-path: none !important; }
+:is(.print-root, .invoice-paper, .print-root *, .invoice-paper *):is(.motion-fade, [data-motion]:not([data-motion='exit'])),
+:is(.print-root, .invoice-paper, .print-root *, .invoice-paper *):is(.motion-fade, [data-motion]:not([data-motion='exit']))::before,
+:is(.print-root, .invoice-paper, .print-root *, .invoice-paper *):is(.motion-fade, [data-motion]:not([data-motion='exit']))::after { opacity: 1 !important; clip-path: none !important; }
 
 .demo-banner { grid-column: 1 / -1; position: sticky; top: 0; z-index: 60; padding: 10px 18px; background: var(--surface-container); color: var(--on-surface); text-align: center; }
 
