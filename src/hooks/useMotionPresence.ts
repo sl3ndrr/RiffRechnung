@@ -23,23 +23,20 @@ export function useMotionPresence(open: boolean, ref: RefObject<HTMLElement | nu
       return
     }
     const style = getComputedStyle(element)
-    const delays = style.animationDelay.split(',').map(milliseconds)
-    const duration = Math.max(
-      0,
-      ...style.animationDuration.split(',').map((value, index) => milliseconds(value) + delays[index % delays.length]),
-    )
-    if (!duration || style.animationName === 'none') {
+    const [name] = style.animationName.split(',').map((value) => value.trim())
+    const duration =
+      milliseconds(style.animationDuration.split(',')[0]) + milliseconds(style.animationDelay.split(',')[0])
+    if (duration <= 0 || name === 'none') {
       setRetained(false)
       return
     }
-    const names = style.animationName.split(',').map((name) => name.trim())
     const finish = () => {
       window.clearTimeout(timer)
       element.removeEventListener('animationend', onEnd)
       setRetained(false)
     }
     const onEnd = (event: AnimationEvent) => {
-      if (event.target === element && names.includes(event.animationName)) finish()
+      if (event.target === element && !event.pseudoElement && event.animationName === name) finish()
     }
     element.addEventListener('animationend', onEnd)
     const timer = window.setTimeout(finish, duration)

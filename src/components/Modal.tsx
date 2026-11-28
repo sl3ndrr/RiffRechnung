@@ -14,6 +14,7 @@ interface ModalProps {
   role?: 'dialog' | 'alertdialog'
   describedBy?: string
   initialFocus?: 'first' | 'title'
+  returnFocusTo?: () => HTMLElement | null
 }
 
 // The existing dialog foundation uses an explicit inert stack so it follows
@@ -22,6 +23,7 @@ const dialogStack: HTMLDivElement[] = []
 const dialogReturnTargets = new WeakMap<HTMLDivElement, HTMLElement | null>()
 const dialogFallbackTargets = new WeakMap<HTMLDivElement, HTMLElement | null>()
 let appRootWasInert = false
+let focusOnRelease: (() => HTMLElement | null) | undefined
 
 function synchronizeModalState() {
   const appRoot = document.getElementById('root')
@@ -44,7 +46,7 @@ function focusableElements(dialog: HTMLElement) {
 function returnFocus(dialog: HTMLDivElement, target: HTMLElement | null) {
   const visited = new Set<HTMLElement>()
   let candidate = target
-  while (candidate && (!candidate.isConnected || Boolean(candidate.closest('[inert]')))) {
+  while (candidate && (!candidate.isConnected || Boolean(candidate.closest('[hidden], [inert]')))) {
     if (visited.has(candidate)) return
     visited.add(candidate)
     const owner = candidate.closest<HTMLDivElement>('.modal-layer')
@@ -64,6 +66,7 @@ export function Modal({
   role = 'dialog',
   describedBy,
   initialFocus = 'first',
+  returnFocusTo,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const present = useMotionPresence(open, dialogRef)
@@ -71,11 +74,14 @@ export function Modal({
   if (open || !present) content.current = { title, eyebrow, children, footer, size, role, describedBy, initialFocus }
   const displayed = content.current
   const previousFocus = useRef<HTMLElement | null>(null)
+  const preferredFocus = useRef(returnFocusTo)
+  preferredFocus.current = returnFocusTo
   const onCloseRef = useRef(onClose)
   onCloseRef.current = () => {
     if (open) onClose()
   }
   const titleId = useId()
+  const panelRef = useRef<HTMLElement>(null)
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -91,9 +97,6 @@ export function Modal({
     )
     dialogStack.push(dialog)
     synchronizeModalState()
-    const target = dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]') ?? focusableElements(dialog).at(0)
-    target?.focus()
-
     // Native bubbling also reaches buttons in the stable toast portal host.
     const handleKeyDown = (event: KeyboardEvent) => {
       if (dialogStack.at(-1) !== dialog) return
@@ -133,9 +136,31 @@ export function Modal({
       const wasTop = index === dialogStack.length - 1
       if (index >= 0) dialogStack.splice(index, 1)
       synchronizeModalState()
-      if (wasTop) returnFocus(dialog, previousFocus.current)
+      if (preferredFocus.current) focusOnRelease = preferredFocus.current
+      let finalTarget: HTMLElement | null = null
+      if (dialogStack.length === 0) {
+        finalTarget = focusOnRelease?.() ?? null
+        focusOnRelease = undefined
+      }
+      if (finalTarget) finalTarget.focus()
+      else if (wasTop) returnFocus(dialog, previousFocus.current)
     }
   }, [present])
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (open && dialog && dialogStack.at(-1) === dialog) {
+      panelRef.current?.removeAttribute('data-interacting')
+      const target = dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]') ?? focusableElements(dialog).at(0)
+      target?.focus()
+    }
+  }, [open])
+
+  const stopPanelMotion = (target: EventTarget) => {
+    if (open && target instanceof Element && target.closest('input, select, textarea, [contenteditable="true"]')) {
+      panelRef.current?.setAttribute('data-interacting', '')
+    }
+  }
 
   if (!present) return null
 
@@ -164,7 +189,13 @@ export function Modal({
         }
       }}
     >
-      <section className={`modal modal--${displayed.size}`} role="document">
+      <section
+        ref={panelRef}
+        className={`modal modal--${displayed.size}`}
+        role="document"
+        onFocusCapture={(event) => stopPanelMotion(event.target)}
+        onPointerDownCapture={(event) => stopPanelMotion(event.target)}
+      >
         <header className="modal__header">
           <div>
             {displayed.eyebrow && <p className="eyebrow">{displayed.eyebrow}</p>}

@@ -27,7 +27,7 @@ export function DocumentHistory({ state, invoice, onSelect, onAllocatePayment, o
     <h3>Belegversionen</h3>
     <p>{active ? 'Aktueller Forderungsbeleg' : 'Durch eine spätere Version ersetzt; keine zusätzliche aktive Forderung'}{admin.archived ? ' · Archiviert' : ''}.</p>
     {version.provenance === 'oldest-available' && <p className="field-hint field-hint--warning">Ältester verfügbarer Stand. Frühere vollständige Belege sind unbekannt und wurden nicht wiederhergestellt.</p>}
-    <ol>{versions.map((entry) => <li key={entry.id}><button className="button button--text" onClick={() => onSelect(entry.invoiceId)} aria-current={entry.id === version.id ? 'true' : undefined}>{entry.content.number} · {entry.replacesId ? 'Korrektur' : 'Original / ältester Stand'}</button>{entry.reason && <p>Grund: {entry.reason}</p>}</li>)}</ol>
+    <ol>{versions.map((entry) => <li className="numeric" key={entry.id}><button className="button button--text" onClick={() => onSelect(entry.invoiceId)} aria-current={entry.id === version.id ? 'true' : undefined}>{entry.content.number} · {entry.replacesId ? 'Korrektur' : 'Original / ältester Stand'}</button>{entry.reason && <p>Grund: {entry.reason}</p>}</li>)}</ol>
     {parent && <DifferenceTable title="Änderungen gegenüber dem ersetzten Beleg" before={parent.content} after={version.content} />}
     <details><summary>Gesicherte Ausgabeangaben</summary>
       <dl className="detail-list"><div><dt>Kontoinhaber</dt><dd>{invoice.snapshot?.accountHolder || 'Leer'}</dd></div><div><dt>IBAN</dt><dd>{invoice.snapshot?.iban || 'Leer'}</dd></div><div><dt>BIC</dt><dd>{invoice.snapshot?.bic || 'Leer'}</dd></div><div><dt>Bank</dt><dd>{invoice.snapshot?.bankName || 'Leer'}</dd></div></dl>
@@ -94,7 +94,7 @@ function PaymentAllocation({ state, paymentId, versionIds, onAllocatePayment }: 
   const [reason, setReason] = useState('')
   const name = (id: string | null) => state.documentVersions.find((entry) => entry.id === id)?.content.number ?? 'Nicht zugeordnet'
   return <div className="payment-allocation">
-    <p><strong>{euro.format(payment.amountCents / 100)}</strong> · Herkunft: {name(payment.sourceVersionId)} · Zuordnung: {name(current)} · Zahlungstag: {payment.paymentDayStatus === 'confirmed' ? payment.paidAt : unknownPaymentDayLabel(payment)} · Erfasst: {payment.recordedAt}</p>
+    <p className="numeric"><strong>{euro.format(payment.amountCents / 100)}</strong> · Herkunft: {name(payment.sourceVersionId)} · Zuordnung: {name(current)} · Zahlungstag: {payment.paymentDayStatus === 'confirmed' ? payment.paidAt : unknownPaymentDayLabel(payment)} · Erfasst: {payment.recordedAt}</p>
     {payment.provenance === 'legacy-status' && <p>Aus historischem Vollzahlungsstatus übernommen; kein zusätzlicher Zahlungsnachweis.</p>}
     <details><summary>Zuordnungsverlauf</summary><ol>{payment.allocations.map((entry, index) => <li key={index}>{name(entry.versionId)} · {entry.at} · {entry.reason}</li>)}</ol></details>
     <label className="field"><span>Zahlung zuordnen</span><select value={target} onChange={(event) => setTarget(event.target.value)}><option value="">Zur manuellen Klärung offen lassen</option>{versionIds.map((id) => <option key={id} value={id}>{name(id)}</option>)}</select></label>

@@ -14,6 +14,7 @@ const GUARDIAN_FORM_ID = 'guardian-entry-form'
 const STUDENT_FORM_ID = 'student-entry-form'
 
 interface PeopleProps {
+  visible: boolean
   initialCreate?: 'guardian' | 'student'
   state: AppState
   onSaveGuardian: (guardian: Guardian) => Promise<boolean>
@@ -48,6 +49,7 @@ const blankContact = (): NonNullable<Student['contact']> => ({
 })
 
 export function People({
+  visible,
   state,
   initialCreate,
   onSaveGuardian,
@@ -307,7 +309,7 @@ export function People({
       )}
 
       <Modal
-        open={Boolean(guardianForm)}
+        open={visible && Boolean(guardianForm)}
         onClose={closeGuardianForm}
         title={
           state.guardians.some((item) => item.id === guardianForm?.id)
@@ -361,7 +363,7 @@ export function People({
       </Modal>
 
       <Modal
-        open={Boolean(studentForm)}
+        open={visible && Boolean(studentForm)}
         onClose={closeStudentForm}
         title={
           state.students.some((item) => item.id === studentForm?.id)

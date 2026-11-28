@@ -1,6 +1,6 @@
 import { allocatePayment, createCorrectionDraft, resolveDocumentConflicts } from './lib/documents'
 import { prepareUndoChangeState, undoChangeState, type UndoChange, type UndoPackage } from './lib/undo'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Guardian, Invoice, InvoiceDraft, InvoiceStatus, PageKey, Settings as SettingsType, Student, ThemeMode } from './types'
 import { Invoices, type InvoiceListRequest } from './views/Invoices'
 import { Dashboard } from './views/Dashboard'
@@ -27,6 +27,7 @@ import { useInvoicePrint } from './hooks/useInvoicePrint'
 import { useLocalWorkspace } from './hooks/useLocalWorkspace'
 import { useToasts } from './hooks/useToasts'
 import { useThemeChange } from './hooks/useThemeChange'
+import { useMotionPresence } from './hooks/useMotionPresence'
 
 interface Confirmation {
   title: string
@@ -44,6 +45,44 @@ interface InvoiceEditorState {
   period?: InvoicePeriodTemplate
 }
 
+function WorkspaceSlot({
+  name,
+  page,
+  leaving,
+  keep = false,
+  children,
+}: {
+  name: PageKey
+  page: PageKey
+  leaving: PageKey | null
+  keep?: boolean
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const active = page === name
+  const present = useMotionPresence(active, ref)
+  const exiting = !active && leaving === name && present
+  if (!active && !exiting && !keep) return null
+  const finishEnter = () => {
+    if (ref.current?.dataset.motion === 'enter') ref.current.dataset.motion = 'ready'
+  }
+  return (
+    <div
+      ref={ref}
+      className="workspace-slot"
+      data-page={name}
+      data-motion={active ? 'enter' : exiting ? 'exit' : undefined}
+      hidden={!active && !exiting}
+      inert={!active}
+      aria-hidden={!active || undefined}
+      onFocusCapture={finishEnter}
+      onPointerDownCapture={finishEnter}
+    >
+      {children}
+    </div>
+  )
+}
+
 function App() {
   const [mode, setMode] = useState<'real' | 'demo'>('real')
   return <Workspace key={mode} mode={mode} onModeChange={setMode} />
@@ -52,7 +91,13 @@ function App() {
 function Workspace({ mode, onModeChange }: { mode: 'real' | 'demo'; onModeChange: (mode: 'real' | 'demo') => void }) {
   const [settingsEpoch, setSettingsEpoch] = useState(0)
   const [settingsDirty, setSettingsDirty] = useState(false)
-  const [page, setPage] = useState<PageKey>('dashboard')
+  const [{ page, leaving }, setNavigation] = useState<{ page: PageKey; leaving: PageKey | null }>({
+    page: 'dashboard',
+    leaving: null,
+  })
+  const setPage = (next: PageKey) => setNavigation((current) =>
+    next === current.page ? current : { page: next, leaving: current.page },
+  )
   const [invoicesVisited, setInvoicesVisited] = useState(false)
   useEffect(() => {
     if (page === 'invoices') setInvoicesVisited(true)
@@ -66,6 +111,7 @@ function Workspace({ mode, onModeChange }: { mode: 'real' | 'demo'; onModeChange
   const [resetOpen, setResetOpen] = useState(false)
   const [importReview, setImportReview] = useState<ImportReviewData | null>(null)
   const mainContentRef = useRef<HTMLElement | null>(null)
+  const focusResetDestination = useRef(false)
 
   const { session, state, stateRef, recovery, pendingWrites, commit, restore, reset, exportBackup,
     saveStateLabel, localSaveError, externalChangeDetected, savedAt, lastBackupAt } = useLocalWorkspace(mode, toast)
@@ -274,7 +320,7 @@ function Workspace({ mode, onModeChange }: { mode: 'real' | 'demo'; onModeChange
     setInvoiceListRequest({ status: 'all' })
     setCreatePerson(false)
     setPage('dashboard')
-    requestAnimationFrame(() => mainContentRef.current?.querySelector<HTMLElement>('h1')?.focus())
+    focusResetDestination.current = true
     toast(mode === 'demo' ? 'Beispieldaten zurückgesetzt.' : 'Der lokale Arbeitsbereich wurde zurückgesetzt.', 'success')
   }
 
@@ -363,14 +409,18 @@ function Workspace({ mode, onModeChange }: { mode: 'real' | 'demo'; onModeChange
         {localSaveError && <section className="persistence-error" role="alert"><div><strong>Speichern fehlgeschlagen</strong><p>{localSaveError}</p></div><div className="button-row"><button className="button button--tonal" type="button" onClick={() => { void setCurrentPage('settings') }}>Einstellungen prüfen</button><button className="button button--text" type="button" onClick={exportBackup}>JSON-Backup exportieren</button></div></section>}
 
         <main ref={mainContentRef} id="main-content" tabIndex={-1}>
-          {page === 'dashboard' && <Dashboard state={state} mode={mode} lastBackupAt={lastBackupAt} onNavigate={setCurrentPage} onNew={openNewInvoice} onNewPerson={() => setCurrentPage('people', () => setCreatePerson(true))} onOpenInvoice={(id) => showClaims('unpaid', id)} onShowClaims={showClaims} onExport={exportBackup} onLoadDemo={mode === 'real' ? loadDemo : undefined} />}
-          {(page === 'invoices' || invoicesVisited) && <div hidden={page !== 'invoices'}><Invoices visible={page === 'invoices'} listRequest={invoiceListRequest} onNavigate={setCurrentPage} onLoadDemo={mode === 'real' ? loadDemo : undefined} state={state} selectedId={selectedInvoiceId} onSelect={setSelectedInvoiceId} onNew={openNewInvoice} onEdit={editInvoice} onDuplicate={duplicateInvoice} onNextPeriod={nextPeriod} onDelete={requestDeleteInvoice} onSetStatus={setInvoiceStatus} onCorrection={startCorrection} onAllocatePayment={(paymentId, versionId, reason) => { void commit((current) => allocatePayment(current, paymentId, versionId, reason), 'Zahlung manuell zugeordnet', 'invoice') }} onResolveConflicts={(versionId, reason) => { void commit((current) => resolveDocumentConflicts(current, versionId, reason), 'Historische Abweichung geklärt', 'invoice') }} onPrint={print} /></div>}
-          {page === 'people' && <People initialCreate={createPerson ? state.guardians.length ? 'student' : 'guardian' : undefined} state={state} onSaveGuardian={saveGuardian} onSaveStudent={saveStudent} onDeleteGuardian={deleteGuardian} onDeleteStudent={deleteStudent} />}
-          <div hidden={page !== 'settings'}><Settings theme={theme} key={settingsEpoch} state={state} onDirty={setSettingsDirty} onSave={saveSettings} onThemeChange={changeTheme} onExport={exportBackup} onImport={importBackup} onReset={resetAll} onPrevious={reviewPrevious} /></div>
+          <WorkspaceSlot name="dashboard" page={page} leaving={leaving}><Dashboard state={state} mode={mode} lastBackupAt={lastBackupAt} onNavigate={setCurrentPage} onNew={openNewInvoice} onNewPerson={() => setCurrentPage('people', () => setCreatePerson(true))} onOpenInvoice={(id) => showClaims('unpaid', id)} onShowClaims={showClaims} onExport={exportBackup} onLoadDemo={mode === 'real' ? loadDemo : undefined} /></WorkspaceSlot>
+          <WorkspaceSlot name="invoices" page={page} leaving={leaving} keep={invoicesVisited}><Invoices visible={page === 'invoices'} listRequest={invoiceListRequest} onNavigate={setCurrentPage} onLoadDemo={mode === 'real' ? loadDemo : undefined} state={state} selectedId={selectedInvoiceId} onSelect={setSelectedInvoiceId} onNew={openNewInvoice} onEdit={editInvoice} onDuplicate={duplicateInvoice} onNextPeriod={nextPeriod} onDelete={requestDeleteInvoice} onSetStatus={setInvoiceStatus} onCorrection={startCorrection} onAllocatePayment={(paymentId, versionId, reason) => { void commit((current) => allocatePayment(current, paymentId, versionId, reason), 'Zahlung manuell zugeordnet', 'invoice') }} onResolveConflicts={(versionId, reason) => { void commit((current) => resolveDocumentConflicts(current, versionId, reason), 'Historische Abweichung geklärt', 'invoice') }} onPrint={print} /></WorkspaceSlot>
+          <WorkspaceSlot name="people" page={page} leaving={leaving}><People visible={page === 'people'} initialCreate={createPerson ? state.guardians.length ? 'student' : 'guardian' : undefined} state={state} onSaveGuardian={saveGuardian} onSaveStudent={saveStudent} onDeleteGuardian={deleteGuardian} onDeleteStudent={deleteStudent} /></WorkspaceSlot>
+          <WorkspaceSlot name="settings" page={page} leaving={leaving} keep><Settings theme={theme} key={settingsEpoch} state={state} onDirty={setSettingsDirty} onSave={saveSettings} onThemeChange={changeTheme} onExport={exportBackup} onImport={importBackup} onReset={resetAll} onPrevious={reviewPrevious} /></WorkspaceSlot>
         </main>
       </WorkspaceShell>
 
-      {resetOpen && <ResetDialog open demo={mode === 'demo'} onClose={() => setResetOpen(false)} onExport={exportBackup} onReset={confirmReset} />}
+      <ResetDialog open={resetOpen} demo={mode === 'demo'} onClose={() => setResetOpen(false)} onExport={exportBackup} onReset={confirmReset} returnFocusTo={() => {
+        if (!focusResetDestination.current) return null
+        focusResetDestination.current = false
+        return mainContentRef.current?.querySelector<HTMLElement>('[data-page="dashboard"]:not([hidden]) h1') ?? null
+      }} />
       <ImportReview review={importReview} onClose={() => setImportReview(null)} current={{ invoices: state.invoices.length, people: state.students.length + state.guardians.length }} onApply={restoreImport} busy={saveStateLabel === 'saving'} />
       <InvoiceEditor state={state} open={editor.open} draft={editor.draft} editing={editor.editing} period={editor.period} guardians={state.guardians} students={state.students} settings={state.settings} onClose={requestCloseEditor} onDirtyChange={setEditorDirty} onSave={saveInvoice} />
       <ConfirmDialog open={Boolean(confirmation)} title={confirmation?.title ?? ''} message={confirmation?.message ?? ''} cancelLabel={confirmation?.cancelLabel} confirmLabel={confirmation?.label} danger={confirmation?.danger} onCancel={() => setConfirmation(null)} onConfirm={() => { const action = confirmation?.action; setConfirmation(null); action?.() }} />

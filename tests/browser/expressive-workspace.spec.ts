@@ -50,11 +50,45 @@ test('Reset: issued stock, cancel focus/trap, Escape, JSON backup, explicit conf
   await expect(final).toBeDisabled()
   await dialog.getByRole('checkbox').check()
   await final.click()
+  await expect(dialog).toHaveCount(0)
   await expect(page.locator('.dashboard-empty')).toBeVisible()
+  await expect(page.locator('.dashboard-header h1')).toBeFocused()
   await expect(page.getByText('Der lokale Arbeitsbereich wurde zurückgesetzt.', { exact: true })).toBeVisible()
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBeNull()
   await page.reload()
   await expect(page.locator('.dashboard-empty')).toBeVisible()
+})
+
+test('Reset kann während des Ausblendens erneut geöffnet werden und fordert eine neue Bestätigung', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await seed(page, serializeBackup(dashboardFixture()))
+  await nav(page).getByRole('button', { name: 'Einstellungen', exact: true }).click()
+  const trigger = page.getByRole('button', { name: 'Daten zurücksetzen', exact: true })
+  await trigger.click()
+  const dialog = page.getByRole('alertdialog', { name: 'Alle lokalen Daten endgültig löschen?', exact: true })
+  await dialog.getByRole('checkbox').check()
+  const state = await page.locator('.danger-zone button').evaluate(async (trigger) => {
+    const layer = document.querySelector<HTMLElement>('.modal-layer')!
+    const cancel = layer.querySelector<HTMLButtonElement>('[data-dialog-initial-focus]')!
+    cancel.click()
+    await new Promise(requestAnimationFrame)
+    const exit = layer.dataset.motion
+    ;(trigger as HTMLButtonElement).click()
+    await new Promise(requestAnimationFrame)
+    const checkbox = layer.querySelector<HTMLInputElement>('input[type=checkbox]')!
+    return {
+      exit,
+      reopened: layer.dataset.motion,
+      fresh: !checkbox.checked,
+      focused: document.activeElement === cancel,
+    }
+  })
+  expect(state).toEqual({ exit: 'exit', reopened: 'enter', fresh: true, focused: true })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
 })
 
 for (const width of [1440, 390])

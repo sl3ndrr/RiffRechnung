@@ -30,6 +30,10 @@ Historische erfolgreiche Quality-Läufe: [P11 37119574294](https://github.com/sl
 - [P01–P13 und frühere überlappende Dokumente](https://github.com/sl3ndrr/RiffRechnung/tree/1655a5d74aea11a2e3257b8193960bae56e9dd43/docs): die 17 durch P14 entfernten Berichte, Matrizen und Anleitungen.
 - [Frühere Release-Notizen 1.0.0 bis 1.4](https://github.com/sl3ndrr/RiffRechnung/blob/1655a5d74aea11a2e3257b8193960bae56e9dd43/docs/releases.md).
 - [P14-Abschlussbericht](https://github.com/sl3ndrr/RiffRechnung/blob/8ea10663a962806ffeb94f5686e6ebdb73f4831a/docs/p14-final-cleanup.md): Versionsentscheidung, Restverweise, lokale Umgebungssperren und Abschlussprüfung.
+
+## Historische Referenz für das UI- und Motion-Redesign
+
+[Ausgangsstand 86fe4951](https://github.com/sl3ndrr/RiffRechnung/tree/86fe4951c8b30fdb9fb33386548e84f80da85d8a) wurde vor den Änderungen mit Playwright 1.63.0, Chromium 153.0.8010.12 und Poppler 26.09.0 in 33 Design- und Druckfällen geprüft. Die Referenz enthält helle und dunkle Aufnahmen sowie das Raster eines finalen Einseiters und eines zweiseitigen Entwurfs.
 - [Releaseprüfung 1.2.0](https://github.com/sl3ndrr/RiffRechnung/blob/8ea10663a962806ffeb94f5686e6ebdb73f4831a/docs/release-1.2.0.md): AP1–AP8, Backup-/PDF-Nachweise, manuelle Checkliste und Pages-Nacharbeiten.
 - [Designsystem vor der Zusammenführung](https://github.com/sl3ndrr/RiffRechnung/blob/8ea10663a962806ffeb94f5686e6ebdb73f4831a/docs/design-system.md): vollständige damalige Gestaltungsbeschreibung.
 

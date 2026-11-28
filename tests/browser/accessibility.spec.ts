@@ -443,6 +443,58 @@ test('P10 Browser: Datei-, Chip- und Theme-Eingaben markieren das sichtbare Bedi
   await page.screenshot({ path: testInfo.outputPath('fokus-chip.png'), fullPage: false })
 })
 
+test('Bildschirmflächen, Feldgrenzen und Disclosure-Fokus erfüllen die Kontrastgrenzen in beiden Themes', async ({
+  page,
+}) => {
+  await seed(page, dashboardFixture())
+  for (const theme of ['light', 'dark'] as const) {
+    await page.locator('.theme-switch').getByRole('radio', { name: theme === 'light' ? 'Hell' : 'Dunkel' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    const primaryNav = page.getByRole('navigation', { name: 'Hauptnavigation' })
+    await primaryNav.getByRole('button', { name: 'Rechnungen', exact: true }).click()
+    await page.getByRole('button', { name: '2026-0001-a', exact: true }).click()
+    await finishAnimations(page)
+    for (const selector of [
+      '.invoice-list-table thead th',
+      '.invoice-detail h2',
+      '.invoice-detail__amount .status-chip',
+    ]) {
+      const pair = await page
+        .locator(selector)
+        .first()
+        .evaluate((element) => {
+          const color = getComputedStyle(element).color
+          let surface: Element | null = element
+          while (surface && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') {
+            surface = surface.parentElement
+          }
+          return [color, getComputedStyle(surface!).backgroundColor]
+        })
+      expect(contrast(pair[0], pair[1])).toBeGreaterThanOrEqual(4.5)
+    }
+    await primaryNav.getByRole('button', { name: 'Einstellungen', exact: true }).click()
+    const disclosure = page.getByRole('button', { name: 'Kontakt & Anschrift', exact: true })
+    await tabTo(page, disclosure)
+    const focus = await disclosure.evaluate((node) => ({
+      color: getComputedStyle(node).outlineColor,
+      width: getComputedStyle(node).outlineWidth,
+      background: getComputedStyle(node.parentElement!).backgroundColor,
+    }))
+    expect(focus.width).toBe('3px')
+    expect(contrast(focus.color, focus.background)).toBeGreaterThanOrEqual(3)
+    if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.press('Enter')
+    const field = page.getByRole('textbox', { name: 'E-Mail', exact: true })
+    const borders = await field.evaluate((node) => [
+      getComputedStyle(node).borderColor,
+      getComputedStyle(node.closest('.optional-fields')!).backgroundColor,
+    ])
+    expect(contrast(borders[0], borders[1])).toBeGreaterThanOrEqual(3)
+    await disclosure.press('Enter')
+    await expect(field).toHaveCount(0)
+    await expect(page.getByRole('complementary', { name: /^Details zu/ })).toHaveCount(0)
+  }
+})
+
 for (const width of [390, 1280]) {
   test(`P02/3.AP3 Browser: Dashboard startet, Navigation, Suche und Statusfilter bleiben bei ${width} Pixeln`, async ({
     page,

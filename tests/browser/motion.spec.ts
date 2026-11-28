@@ -151,6 +151,74 @@ test('Navigation kennzeichnet die aktive Seite und behält sichtbaren Tastaturfo
   await expect(page.getByRole('heading', { name: 'Rechnungen', exact: true })).toBeVisible()
 })
 
+test('Toast-Reflow animiert nur die überlebenden Slots und hält ihre Meldungen fest', async ({ page }) => {
+  await seed(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Einstellungen', exact: true }).click()
+  const exportBackup = page.getByRole('button', { name: 'JSON exportieren', exact: true })
+  for (let i = 0; i < 3; i++) await exportBackup.click()
+  const slots = page.locator('.toast-slot')
+  await expect(slots).toHaveCount(3)
+  const frame = await slots.evaluateAll(async (nodes) => {
+    const confirm = nodes.at(-1)!.querySelector<HTMLButtonElement>('.toast__dismiss')!
+    const ids = nodes.map((node) => (node as HTMLElement).dataset.toastId)
+    const survivor = nodes[0]
+    return new Promise((resolve) => {
+      const watch = new MutationObserver(() => {
+        if (document.querySelectorAll('.toast-slot').length !== 2) return
+        const motion = survivor.getAnimations()[0]?.effect as KeyframeEffect | undefined
+        watch.disconnect()
+        resolve({
+          ids,
+          kept: [...document.querySelectorAll<HTMLElement>('.toast-slot')].map((slot) => slot.dataset.toastId),
+          duration: motion?.getTiming().duration,
+          frames: motion?.getKeyframes().map(({ transform }) => transform),
+        })
+      })
+      watch.observe(survivor.parentElement!, { childList: true })
+      confirm.click()
+    })
+  })
+  const { ids, kept, duration, frames } = frame as {
+    ids: string[]
+    kept: string[]
+    duration: number
+    frames: string[]
+  }
+  expect(kept).toEqual(ids.slice(0, 2))
+  expect(duration).toBe(140)
+  expect(frames[0]).toMatch(/^translateY\(-?[\d.]+px\)$/)
+  expect(frames[1]).toMatch(/^translateY\(0(px)?\)$/)
+  await expect.poll(() => slots.first().evaluate((slot) => slot.getAnimations().length)).toBe(0)
+})
+
+test('Fremde Exit-Ereignisse schließen das Modal nicht und dynamisches Reduce gibt es sofort frei', async ({
+  page,
+}) => {
+  for (const source of ['system', 'saved']) {
+    await seed(page)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await navigateToInvoices(page)
+    const trigger = page.getByRole('button', { name: 'Neue Rechnung', exact: true })
+    await trigger.click()
+    const layer = page.locator('.modal-layer')
+    const retained = await layer.evaluate(async (node) => {
+      node.querySelector<HTMLButtonElement>('button[aria-label="Dialog schließen"]')!.click()
+      await new Promise(requestAnimationFrame)
+      const event = { bubbles: true, animationName: 'motion-fade-out' }
+      node.querySelector('.modal')!.dispatchEvent(new AnimationEvent('animationend', event))
+      node.dispatchEvent(new AnimationEvent('animationend', { ...event, pseudoElement: '::before' }))
+      node.dispatchEvent(new AnimationEvent('animationend', { ...event, animationName: 'motion-panel-out' }))
+      await Promise.resolve()
+      return node.isConnected && (node as HTMLElement).dataset.motion === 'exit'
+    })
+    expect(retained).toBe(true)
+    if (source === 'system') await page.emulateMedia({ reducedMotion: 'reduce' })
+    else await page.evaluate(() => document.documentElement.classList.add('reduce-motion'))
+    await expectReleased(page)
+    await expect(trigger).toBeFocused()
+  }
+})
+
 test('Kompaktes Fenster verwendet dieselbe tastaturbedienbare Hauptnavigation', async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 810 })
   await seed(page)
@@ -231,6 +299,11 @@ test('3.AP6: Druck und print-root bleiben ohne Motion und ohne transparenten Sta
     const sample = document.createElement('div')
     sample.className = 'motion-fade print-motion-sample'
     sample.style.setProperty('--stagger-index', '5')
+    const style = document.createElement('style')
+    style.textContent = `.print-motion-sample, .print-motion-sample::after {
+      content: ''; transform: scale(.5); translate: 8px; rotate: 4deg; scale: .8; opacity: 0; clip-path: inset(10%);
+    }`
+    document.head.append(style)
     document.querySelector('.print-root')!.append(sample)
   })
   for (const selector of ['.invoice-paper', '.invoice-paper h1', '.print-motion-sample']) {
@@ -239,6 +312,14 @@ test('3.AP6: Druck und print-root bleiben ohne Motion und ohne transparenten Sta
     expect(values.transitions).toEqual([0])
     await expect(page.locator(selector).first()).toHaveCSS('opacity', '1')
   }
+  const transforms = await page.locator('.print-motion-sample').evaluate((node) =>
+    [null, '::before', '::after'].map((pseudo) => {
+      const { transform, translate, rotate, scale } = getComputedStyle(node, pseudo)
+      return [transform, translate, rotate, scale]
+    }),
+  )
+  expect(transforms).toEqual(Array.from({ length: 3 }, () => Array(4).fill('none')))
+  await expect(page.locator('.print-motion-sample')).toHaveCSS('clip-path', 'none')
   await page.emulateMedia({ media: 'print' })
   const styles = await page.locator('body *').evaluateAll((nodes) =>
     nodes.flatMap((node) =>

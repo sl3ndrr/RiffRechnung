@@ -5,7 +5,7 @@ import { reassignCorrectionStudent } from '../lib/documents'
 import { toggleDraftStudent } from '../lib/invoiceStudents'
 import { applyItemNumberInput, itemNumberInput, adjustQuantity as adjustedQuantity } from '../lib/values'
 import { invoiceDraftErrors } from '../lib/invoiceActions'
-import { useEffect, useMemo, useState } from 'react'
+import { Component, createRef, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Calendar, CircleDollarSign, Plus, Send } from 'lucide-react'
 import type { AppState, Guardian, InvoiceDraft, InvoiceItem, LessonType, RecipientRef, Settings, Student } from '../types'
 import { FINALIZED_INVOICE_BLOCKED } from '../lib/safety'
@@ -20,6 +20,8 @@ import { guardianIdsFor, recipientCanBillStudent, recipientKey, recipientRefs } 
 import { previewInvoicePeriod, type InvoicePeriodPreview, type InvoicePeriodTemplate } from '../lib/invoicePeriod'
 import { freshId, uid } from '../lib/identities'
 import { ExtraLessonChoice } from './ExtraLessonChoice'
+import { useMotionPresence } from '../hooks/useMotionPresence'
+import { useReducedMotion } from '../hooks/useReducedMotion'
 
 const PERSON_SEARCH_THRESHOLD = 12
 const INVOICE_EDITOR_FORM_ID = 'invoice-editor-form'
@@ -37,6 +39,147 @@ interface InvoiceEditorProps {
   onSave: (draft: InvoiceDraft, finalize: boolean) => void
 }
 
+interface ItemVisual {
+  description: string
+  total: string
+  position: CSSProperties
+}
+
+function EditorItemPresence({
+  id, active, enter, visual, onExit, children,
+}: {
+  id: string
+  active: boolean
+  enter: boolean
+  visual?: ItemVisual
+  onExit: (id: string) => void
+  children?: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const present = useMotionPresence(active, ref)
+  useEffect(() => {
+    if (!present) onExit(id)
+  }, [id, onExit, present])
+  if (!present) return null
+  return (
+    <div
+      ref={ref}
+      className="editor-position"
+      data-position-id={active ? id : undefined}
+      data-motion={active ? (enter ? 'enter' : undefined) : 'exit'}
+      inert={!active}
+      aria-hidden={!active || undefined}
+      style={active ? undefined : visual?.position}
+    >
+      {active ? children : visual && (
+        <div className="editor-position__summary editor-item">
+          <span>{visual.description}</span>
+          <strong className="numeric">{visual.total}</strong>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface EditorItemsProps {
+  items: InvoiceItem[]
+  reduced: boolean
+  addButton: RefObject<HTMLButtonElement | null>
+  placeholder: ReactNode
+  renderItem: (item: InvoiceItem, index: number) => ReactNode
+}
+interface EditorItemsState {
+  items: InvoiceItem[]
+  entering: string | undefined
+  exiting: string[]
+  visuals: Record<string, ItemVisual>
+}
+
+class EditorItems extends Component<EditorItemsProps, EditorItemsState> {
+  private root = createRef<HTMLDivElement>()
+  state: EditorItemsState = { items: this.props.items, entering: undefined, exiting: [], visuals: {} }
+
+  static getDerivedStateFromProps(props: EditorItemsProps, state: EditorItemsState) {
+    if (props.reduced) return { items: props.items, entering: undefined, exiting: [], visuals: {} }
+    if (props.items === state.items) return null
+    const active = new Set(props.items.map(({ id }) => id))
+    const previous = new Set(state.items.map(({ id }) => id))
+    const added = props.items.filter(({ id }) => !previous.has(id))
+    const removed = state.items.filter(({ id }) => !active.has(id))
+    return {
+      items: props.items,
+      entering: added.length === 1 ? added[0].id : added.length ? undefined : state.entering,
+      exiting: [...state.exiting.filter((id) => !active.has(id)), ...removed.map(({ id }) => id)],
+      visuals: Object.fromEntries(Object.entries(state.visuals).filter(([id]) => !active.has(id))),
+    }
+  }
+
+  getSnapshotBeforeUpdate(previous: EditorItemsProps) {
+    if (previous.items === this.props.items || !this.root.current) return null
+    const active = new Set(this.props.items.map(({ id }) => id))
+    const removed = previous.items.filter(({ id }) => !active.has(id))
+    if (!removed.length) return null
+    const rows = [...this.root.current.querySelectorAll<HTMLElement>('[data-position-id]')]
+    const visuals: Record<string, ItemVisual> = {}
+    let focusId: string | undefined
+    let focusRemoved = false
+    for (const item of removed) {
+      const row = rows.find((candidate) => candidate.dataset.positionId === item.id)
+      if (!row) continue
+      if (row.contains(document.activeElement)) {
+        focusRemoved = true
+        const index = previous.items.indexOf(item)
+        focusId = previous.items.slice(index + 1).find(({ id }) => active.has(id))?.id
+          ?? previous.items.slice(0, index).reverse().find(({ id }) => active.has(id))?.id
+          ?? this.props.items[0]?.id
+      }
+      if (!this.props.reduced) visuals[item.id] = {
+        description: item.description,
+        total: row.querySelector('.editor-item__total strong')?.textContent ?? '',
+        position: { top: row.offsetTop, left: row.offsetLeft, width: row.offsetWidth, height: row.offsetHeight },
+      }
+    }
+    return { visuals, focusRemoved, focusId }
+  }
+
+  componentDidUpdate(_previous: EditorItemsProps, _state: EditorItemsState, snapshot: ReturnType<EditorItems['getSnapshotBeforeUpdate']>) {
+    if (!snapshot) return
+    if (Object.keys(snapshot.visuals).length) this.setState(({ visuals }) => ({ visuals: { ...visuals, ...snapshot.visuals } }))
+    if (snapshot.focusRemoved) {
+      const row = [...(this.root.current?.querySelectorAll<HTMLElement>('[data-position-id]') ?? [])]
+        .find((candidate) => candidate.dataset.positionId === snapshot.focusId)
+      const target = row?.querySelector<HTMLElement>('.field--description input') ?? this.props.addButton.current
+      target?.focus()
+    }
+  }
+
+  private removeVisual = (id: string) => {
+    this.setState(({ exiting, visuals }) => ({
+      exiting: exiting.filter((entry) => entry !== id),
+      visuals: Object.fromEntries(Object.entries(visuals).filter(([entry]) => entry !== id)),
+    }))
+  }
+
+  render() {
+    const { items, placeholder, renderItem } = this.props
+    return (
+      <div className="editor-items" ref={this.root}>
+        {[
+          ...items.map((item, index) => (
+            <EditorItemPresence key={item.id} id={item.id} active enter={this.state.entering === item.id} onExit={this.removeVisual}>
+              {renderItem(item, index)}
+            </EditorItemPresence>
+          )),
+          ...this.state.exiting.map((id) => (
+            <EditorItemPresence key={id} id={id} active={false} enter={false} visual={this.state.visuals[id]} onExit={this.removeVisual} />
+          )),
+        ]}
+        {!items.length && placeholder}
+      </div>
+    )
+  }
+}
+
 export function InvoiceEditor({ state, open, draft, guardians, students, settings, editing, period, onClose, onDirtyChange, onSave }: InvoiceEditorProps) {
   const [form, setForm] = useState<InvoiceDraft>(draft)
   const [periodPreview, setPeriodPreview] = useState<InvoicePeriodPreview | null>(null)
@@ -47,9 +190,15 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
   const [errors, setErrors] = useState<string[]>([])
   const [personSearch, setPersonSearch] = useState('')
   const [selectionNotice, setSelectionNotice] = useState('')
+  const addPosition = useRef<HTMLButtonElement>(null)
+  const reduced = useReducedMotion()
+  const [positionEpoch, setPositionEpoch] = useState(0)
+  const [previousDraft, setPreviousDraft] = useState<{ draft: InvoiceDraft; open: boolean; period?: InvoicePeriodTemplate }>()
   const validNumbers = !form.items.some((item) => (['quantity', 'unitPrice'] as const).some((field) => itemNumberInput(numberInputs[item.id]?.[field] ?? decimalInputText(item[field]), field) === null))
 
-  useEffect(() => {
+  if (!previousDraft || previousDraft.draft !== draft || previousDraft.open !== open || previousDraft.period !== period) {
+    setPreviousDraft({ draft, open, period })
+    setPositionEpoch(positionEpoch + 1)
     setPeriodPreview(period ? previewInvoicePeriod(period) : null)
     setTargetMonth(period?.defaultMonth ?? '')
     setExtraDatesAdded([])
@@ -59,7 +208,7 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
     setErrors([])
     setSelectionNotice('')
     setPersonSearch('')
-  }, [draft, open, period])
+  }
 
   const linkedGuardianIds = useMemo(() => new Set(form.studentIds.flatMap((id) => students.find((student) => student.id === id)?.guardianIds ?? [])), [form.studentIds, students])
   const selectedRecipients = recipientRefs(form)
@@ -87,6 +236,7 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
     try {
       const next = previewInvoicePeriod(period, month)
       setPeriodPreview(next)
+      setPositionEpoch((epoch) => epoch + 1)
       setForm(next.draft)
       setNumberInputs({})
       setExtraDatesAdded([])
@@ -208,7 +358,7 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
       initialFocus="title"
       footer={
         <>
-          <div className="modal-total"><span>Gesamt</span><strong>{total === null ? 'Ungültiger Betrag' : euro.format(total)}</strong></div>
+          <div className="modal-total"><span>Gesamt</span><strong className="numeric">{total === null ? 'Ungültiger Betrag' : euro.format(total)}</strong></div>
           <button className="button button--text" type="button" onClick={onClose}>Abbrechen</button>
           <button className="button button--tonal" type="submit" form={INVOICE_EDITOR_FORM_ID} disabled={periodBlocked}>Als Entwurf speichern</button>
           <button className="button button--primary" type="button" disabled={periodBlocked || correctionBlockers.length > 0} onClick={() => submit(true)}><Send aria-hidden="true" /> Finalisieren</button>
@@ -272,15 +422,20 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
         </section>
 
         <section className="form-section">
-          <div className="form-section__heading form-section__heading--action"><h3>Positionen</h3><button className="button button--tonal" type="button" onClick={addItem}><Plus aria-hidden="true" /> Position</button></div>
-          <div className="editor-items">
-            {form.items.map((item, index) => {
+          <div className="form-section__heading form-section__heading--action"><h3>Positionen</h3><button ref={addPosition} className="button button--tonal" type="button" onClick={addItem}><Plus aria-hidden="true" /> Position</button></div>
+          <EditorItems key={positionEpoch} items={form.items} reduced={reduced} addButton={addPosition}
+            placeholder={<button className="add-position-placeholder" type="button" onClick={addItem}><CircleDollarSign aria-hidden="true" /><strong>Erste Position ergänzen</strong><span>Datum, Thema, Menge und Preis erfassen</span></button>}
+            renderItem={(item, index) => {
               const check = openDateChecks.find((entry) => entry.itemId === item.id)
               const omit = () => {
                 setForm((current) => ({ ...current, items: current.items.filter((entry) => entry.id !== item.id) }))
+                setNumberInputs((current) => {
+                  const remaining = { ...current }
+                  delete remaining[item.id]
+                  return remaining
+                })
               }
               return <InvoiceItemRow
-                key={item.id}
                 item={item}
                 index={index}
                 students={students}
@@ -295,9 +450,8 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
                 onAdjust={(direction) => adjustQuantity(item.id, direction)}
                 onLessonType={(lessonType) => updateLessonType(item.id, lessonType)}
               />
-            })}
-            {!form.items.length && <button className="add-position-placeholder" type="button" onClick={addItem}><CircleDollarSign aria-hidden="true" /><strong>Erste Position ergänzen</strong><span>Datum, Thema, Menge und Preis erfassen</span></button>}
-          </div>
+            }}
+          />
         </section>
 
         <OptionalFields title="Rechnungshinweis" expanded={Boolean(form.freeText.trim())}>
