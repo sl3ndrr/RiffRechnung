@@ -38,7 +38,8 @@ function Toast({
   useLayoutEffect(() => {
     if (!present) onExited(toast.id)
   }, [onExited, present, toast.id])
-  if (!present) return null
+  // The region removes the slot and its inner toast in the same commit, so the
+  // remaining slots move only once when their neighbor finishes its exit.
   const Icon = toast.tone === 'success' ? CheckCircle2 : toast.tone === 'error' ? TriangleAlert : Info
   return (
     <div

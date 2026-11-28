@@ -5,7 +5,11 @@ import { navigateToInvoices } from './navigation'
 
 test.use({ reducedMotion: 'no-preference', colorScheme: 'light' })
 
-type MotionWindow = Window & { motionEvents: string[] }
+type MotionWindow = Window & {
+  motionEvents: string[]
+  dialogMotion?: Array<{ name: string; duration: string }>
+  toastReflows?: Array<{ id: string; duration: number | undefined; frames: string[] }>
+}
 
 async function seed(page: Page, reduced = false) {
   const state = undoFixture()
@@ -49,6 +53,25 @@ test('3.AP6: Dialog und Bestätigung animieren, behalten Fokusfalle und geben Fo
   await navigateToInvoices(page)
   const trigger = page.getByRole('button', { name: 'Neue Rechnung', exact: true })
   await trigger.focus()
+  await page.evaluate(() => {
+    const motion = window as unknown as MotionWindow
+    motion.dialogMotion = []
+    let observed: string | undefined
+    const observer = new MutationObserver(() => {
+      const layer = document.querySelector<HTMLElement>('.modal-layer')
+      if (!layer || layer.dataset.motion === observed) return
+      observed = layer.dataset.motion
+      const style = getComputedStyle(layer)
+      motion.dialogMotion!.push({ name: style.animationName, duration: style.animationDuration })
+      if (observed === 'exit') observer.disconnect()
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-motion'],
+    })
+  })
   await trigger.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Neue Rechnung', exact: true })
   await expect(dialog).toHaveCount(1)
@@ -60,9 +83,10 @@ test('3.AP6: Dialog und Bestätigung animieren, behalten Fokusfalle und geben Fo
   await page.keyboard.press('Escape')
   await expectReleased(page)
   await expect(trigger).toBeFocused()
-  expect(await page.evaluate(() => (window as unknown as MotionWindow).motionEvents)).toEqual(
-    expect.arrayContaining(['motion-fade-in', 'motion-fade-out']),
-  )
+  expect(await page.evaluate(() => (window as unknown as MotionWindow).dialogMotion)).toEqual([
+    { name: 'motion-fade-in', duration: '0.22s' },
+    { name: 'motion-fade-out', duration: '0.22s' },
+  ])
 
   await page.locator('.sidebar').getByRole('button', { name: 'Einstellungen', exact: true }).click()
   const issuer = page.getByLabel('Name / Geschäftsbezeichnung', { exact: true })
@@ -158,36 +182,39 @@ test('Toast-Reflow animiert nur die überlebenden Slots und hält ihre Meldungen
   for (let i = 0; i < 3; i++) await exportBackup.click()
   const slots = page.locator('.toast-slot')
   await expect(slots).toHaveCount(3)
-  const frame = await slots.evaluateAll(async (nodes) => {
-    const confirm = nodes.at(-1)!.querySelector<HTMLButtonElement>('.toast__dismiss')!
-    const ids = nodes.map((node) => (node as HTMLElement).dataset.toastId)
-    const survivor = nodes[0]
-    return new Promise((resolve) => {
-      const watch = new MutationObserver(() => {
-        if (document.querySelectorAll('.toast-slot').length !== 2) return
-        const motion = survivor.getAnimations()[0]?.effect as KeyframeEffect | undefined
-        watch.disconnect()
-        resolve({
-          ids,
-          kept: [...document.querySelectorAll<HTMLElement>('.toast-slot')].map((slot) => slot.dataset.toastId),
-          duration: motion?.getTiming().duration,
-          frames: motion?.getKeyframes().map(({ transform }) => transform),
+  const ids = await slots.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.toastId))
+  await page.evaluate(() => {
+    const motion = window as unknown as MotionWindow
+    motion.toastReflows = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args: Parameters<Element['animate']>) {
+      const animation = animate.apply(this, args)
+      if (this instanceof HTMLElement && this.dataset.toastId && animation.effect instanceof KeyframeEffect) {
+        const duration = animation.effect.getTiming().duration
+        motion.toastReflows!.push({
+          id: this.dataset.toastId,
+          duration: typeof duration === 'number' ? duration : undefined,
+          frames: animation.effect.getKeyframes().map(({ transform }) => String(transform)),
         })
-      })
-      watch.observe(survivor.parentElement!, { childList: true })
-      confirm.click()
-    })
+      }
+      return animation
+    }
   })
-  const { ids, kept, duration, frames } = frame as {
-    ids: string[]
-    kept: string[]
-    duration: number
-    frames: string[]
+  await slots
+    .last()
+    .getByRole('button', { name: 'Meldung schließen' })
+    .evaluate((button) => (button as HTMLButtonElement).click())
+  await expect(slots).toHaveCount(2)
+  expect(await slots.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.toastId))).toEqual(
+    ids.slice(0, 2),
+  )
+  const reflows = () => page.evaluate(() => (window as unknown as MotionWindow).toastReflows!)
+  await expect.poll(async () => (await reflows()).map(({ id }) => id)).toEqual(ids.slice(0, 2))
+  for (const { duration, frames } of await reflows()) {
+    expect(duration).toBe(140)
+    expect(frames[0]).toMatch(/^translateY\(-?[\d.]+px\)$/)
+    expect(frames[1]).toMatch(/^translateY\(0(px)?\)$/)
   }
-  expect(kept).toEqual(ids.slice(0, 2))
-  expect(duration).toBe(140)
-  expect(frames[0]).toMatch(/^translateY\(-?[\d.]+px\)$/)
-  expect(frames[1]).toMatch(/^translateY\(0(px)?\)$/)
   await expect.poll(() => slots.first().evaluate((slot) => slot.getAnimations().length)).toBe(0)
 })
 
