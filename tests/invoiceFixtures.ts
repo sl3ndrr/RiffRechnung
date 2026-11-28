@@ -1,5 +1,4 @@
-import { legacyFixture } from './documentFixtures'
-import { captureLegacyDocuments } from '../src/lib/importState'
+import { saveInvoiceDraft } from '../src/lib/invoiceActions'
 import assert from 'node:assert/strict'
 import type { Invoice, Student } from '../src/types'
 import { defaultSettings, emptyState } from '../src/lib/defaults'
@@ -79,16 +78,8 @@ export function validImportState() {
   })
   state.students.push({ ...student('student-a', 'Anna', 'a'), guardianIds: ['guardian-a'] })
   state.nextStudentCodeIndex = 1
-  state.invoices.push(
-    invoice({
-      recipients: ['guardian-a'].map((id) => ({ type: 'guardian' as const, id })),
-      items: [createLessonItem('student-a', '2026-08-05', defaultSettings, 'item-a')],
-    }),
-  )
-  const current = captureLegacyDocuments(legacyFixture(state))
-  current.schemaVersion = 15
-  current.settings = {
-    ...current.settings,
+  state.settings = {
+    ...state.settings,
     issuer: {
       name: 'Synthetisches Studio',
       street: 'Testweg 1',
@@ -100,7 +91,20 @@ export function validImportState() {
     accountHolder: 'Synthetisches Studio',
     iban: 'DE02120300000000202051',
   }
-  return current
+  return saveInvoiceDraft(
+    state,
+    {
+      invoiceDate: '2026-08-01',
+      dueDate: '2026-08-15',
+      recipients: [{ type: 'guardian', id: 'guardian-a' }],
+      studentIds: ['student-a'],
+      recipientStrategy: 'joint',
+      items: [createLessonItem('student-a', '2026-08-05', defaultSettings, 'item-a')],
+      freeText: '',
+    },
+    true,
+    '2026-08-01T10:00:00.000Z',
+  )
 }
 
 export function corruptBackup(mutate: (data: Record<string, unknown>) => void): string {

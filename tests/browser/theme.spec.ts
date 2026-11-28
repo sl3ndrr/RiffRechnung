@@ -1,9 +1,9 @@
+import { THEME_HINT_KEY } from '../../src/lib/storageFormat'
 import { test, expect, type Page } from '@playwright/test'
 import { emptyState } from '../../src/lib/defaults'
 import { serializeBackup, STORAGE_KEY } from '../../src/lib/storage'
-import { waitForThemeMotion } from './themeMotion'
 
-const hintKey = 'riffrechnung-theme-hint'
+const hintKey = THEME_HINT_KEY
 const switchGroup = (page: Page) => page.locator('.topbar').getByRole('radiogroup', { name: 'Farbschema' })
 const option = (page: Page, name: string) => switchGroup(page).getByRole('radio', { name, exact: true })
 const storedSettings = (page: Page) =>
@@ -14,7 +14,6 @@ async function selectTheme(page: Page, label: string) {
   await expect
     .poll(async () => (await storedSettings(page))?.theme)
     .toBe(({ Hell: 'light', System: 'system', Dunkel: 'dark' } as Record<string, string>)[label])
-  await waitForThemeMotion(page)
 }
 
 test('3.AP1: alle Positionen, Systemwechsel zur Laufzeit, Metafarbe und Reload', async ({ page }) => {
@@ -66,7 +65,6 @@ test('3.AP1: beide Auswahlen erhalten ungespeicherte Eingaben und Dirty-Zustand'
   await expect(page.locator('.save-indicator')).toContainText('Ungespeicherte')
   await appearance.getByRole('radio', { name: 'Dunkel', exact: true }).click()
   await expect.poll(async () => (await storedSettings(page)).theme).toBe('dark')
-  await waitForThemeMotion(page)
   await expect(option(page, 'Dunkel')).toBeChecked()
   expect((await storedSettings(page)).issuer.name).not.toBe('Ungespeicherte Eingabe')
   await page.locator('.sidebar').getByRole('button', { name: 'Personen', exact: true }).click()
@@ -93,7 +91,6 @@ test('3.AP1: Demo ändert weder echten Bestand noch Starthinweis', async ({ page
   await page.getByRole('button', { name: 'Mit Beispieldaten testen', exact: true }).click()
   await option(page, 'Dunkel').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-  await waitForThemeMotion(page)
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBe(before)
   expect(await page.evaluate((key) => localStorage.getItem(key), hintKey)).toBe('light')
   await page.getByRole('button', { name: 'Demo verlassen', exact: true }).click()
@@ -119,7 +116,6 @@ test('3.AP1: Pfeiltasten, eine Tab-Position und sichtbarer Fokus', async ({ page
     await page.keyboard.press(key)
     await expect(option(page, label)).toBeChecked()
     await expect(option(page, label)).toBeFocused()
-    await waitForThemeMotion(page)
   }
   const style = await option(page, 'Dunkel')
     .locator('xpath=..')
@@ -161,11 +157,9 @@ for (const width of [320, 390, 820, 1440]) {
       await expect(switchGroup(page)).toHaveCSS('width', '142px')
       return
     }
-    const menu = await page.getByRole('button', { name: 'Navigation öffnen', exact: true }).boundingBox()
     const group = await switchGroup(page).boundingBox()
     const status = await page.locator('.topbar__storage-status').boundingBox()
-    expect(menu && group && status).toBeTruthy()
-    expect(menu!.x + menu!.width).toBeLessThanOrEqual(status!.x)
+    expect(group && status).toBeTruthy()
     expect(status!.x + status!.width).toBeLessThanOrEqual(group!.x)
     expect(group!.x + group!.width).toBeLessThanOrEqual(width)
   })
@@ -181,7 +175,10 @@ for (const hint of ['dark', 'light', 'system', 'invalid', null]) {
       },
       { key: hintKey, hint },
     )
-    await page.route('**/src/main.tsx', (route) => route.abort())
+    await page.route(
+      (url) => url.pathname.endsWith('/src/main.tsx'),
+      (route) => route.abort(),
+    )
     await page.goto('/')
     const resolved = hint === 'light' ? 'light' : 'dark'
     await expect(page.locator('html')).toHaveAttribute('data-theme', resolved)

@@ -3,15 +3,7 @@ import assert from 'node:assert/strict'
 import { emptyState } from '../src/lib/defaults'
 import { canonical, descendsFrom, validateEnvelope } from '../src/lib/envelope'
 import { StorageConflict } from '../src/lib/storageConflict'
-import {
-  StorageSession,
-  LEGACY_GUARD_KEY,
-  LEGACY_STORAGE_KEY,
-  PREVIOUS_STORAGE_KEY,
-  STORAGE_KEY,
-  loadState,
-  serializeBackup,
-} from '../src/lib/storage'
+import { StorageSession, PREVIOUS_STORAGE_KEY, STORAGE_KEY, loadState, serializeBackup } from '../src/lib/storage'
 import { inspectImport } from '../src/lib/importState'
 import { memoryStorage, seedState, sharedLock } from './storageHarness'
 
@@ -33,7 +25,7 @@ test('P03: lokaler Schreibabschluss bestätigt den Stand; Export/Import/Reload s
   assert.deepEqual(loaded.status === 'ready' && loaded.state, saved)
   const parsed = inspectImport(session.export())
   assert.ok(parsed.ok)
-  assert.equal(parsed.value.report, null)
+  assert.ok(parsed.value.envelope)
   assert.deepEqual(parsed.value.state, saved)
   const again = new StorageSession({ storage, lock: sharedLock() })
   assert.deepEqual(again.revision, session.revision)
@@ -94,7 +86,7 @@ test('P03: Security beim Lesen und fehlende Sperren bleiben geschlossen', async 
   assert.equal(storage.entries.size, 0)
 })
 
-test('P03: Recovery archiviert unveränderte Rohdaten und Bericht vor Persistieren und Reload', async () => {
+test('P03: Recovery schützt Rohdaten bis zur bestätigten Wiederherstellung und lädt den neuen Stand', async () => {
   const storage = memoryStorage()
   const corrupt = '{Original\r\nkaputt'
   storage.setItem(STORAGE_KEY, corrupt)
@@ -103,39 +95,37 @@ test('P03: Recovery archiviert unveränderte Rohdaten und Bericht vor Persistier
   await assert.rejects(session.change(title('Unbestätigt')), /Rohdaten/)
   const backup = serializeBackup(title('Wiederhergestellt')(emptyState()))
   await session.restore(backup)
-  const archive = [...storage.entries].find(([key]) => key.startsWith(`${STORAGE_KEY}-recovery-`))!
-  assert.equal(JSON.parse(archive[1]).previousRaw, corrupt)
-  assert.equal(JSON.parse(archive[1]).sourceRaw, backup)
+  assert.equal(storage.getItem(PREVIOUS_STORAGE_KEY), null)
   const reloaded = new StorageSession({ storage, lock: sharedLock() })
   assert.equal(reloaded.state.settings.issuer.name, 'Wiederhergestellt')
   assert.equal(reloaded.initial.status, 'ready')
   assert.equal(inspectImport(reloaded.export()).ok, true)
 })
 
-test('P03: Altumstieg bewahrt bisherigen Schlüssel; ein bereits geöffneter alter Tab sperrt weitere Writes', async () => {
+test('Neue und alte Speichergeneration bleiben beim Start, Schreiben, Import und Reset getrennt', async () => {
   const storage = memoryStorage()
-  const legacy = JSON.stringify(emptyState())
-  storage.setItem(LEGACY_STORAGE_KEY, legacy)
+  const oldBackup = JSON.stringify({ ...emptyState(), schemaVersion: 15 }) + '\r\n'
+  const oldKeys = new Map([
+    ['gitarrenrechnungen-state-v2', 'älterer Bestand'],
+    ['riffrechnung-state-v4', oldBackup],
+    ['riffrechnung-state-v4-previous', 'alter Vorgänger'],
+    ['riffrechnung-state-v4-legacy-original', 'alter Schutzwert'],
+    ['riffrechnung-v4-last-export-at', '2026-09-01T00:00:00.000Z'],
+    ['riffrechnung-theme-hint', 'dark'],
+  ])
+  for (const [key, value] of oldKeys) storage.setItem(key, value)
   const session = new StorageSession({ storage, lock: sharedLock() })
-  assert.equal(session.initial.status, 'recovery')
-  await session.restore(legacy)
-  assert.equal(storage.getItem(LEGACY_STORAGE_KEY), legacy)
-  assert.equal(storage.getItem(LEGACY_GUARD_KEY), JSON.stringify(legacy))
-  assert.equal(session.revision?.source?.datasetId, null)
-  const reloaded = new StorageSession({ storage, lock: sharedLock() })
-  storage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(title('Alter Tab schreibt')(emptyState())))
-  const previous = storage.getItem(STORAGE_KEY)
-  await assert.rejects(reloaded.change(title('Neuer Tab')), /alte Anwendungsversion/)
-  assert.equal(storage.getItem(STORAGE_KEY), previous)
-  const again = new StorageSession({ storage, lock: sharedLock() })
-  await assert.rejects(again.change(title('Auch nach Reload')), /alte Anwendungsversion/)
-})
-
-test('P03: auch neu aufgetauchter Altschlüssel sperrt den neuen Speicher', async () => {
-  const { session, storage } = context()
-  await session.change(title('Neues Profil'))
-  storage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(emptyState()))
-  await assert.rejects(session.change(title('Alter Tab jetzt aktiv')), StorageConflict)
+  assert.equal(session.initial.status, 'ready')
+  assert.deepEqual(session.state.invoices, [])
+  assert.equal(storage.getItem(STORAGE_KEY), null)
+  await assert.rejects(session.restore(oldBackup), /kein unterstütztes Backup-Format/)
+  assert.deepEqual(storage.entries, oldKeys)
+  await session.change(title('Neuer Arbeitsbereich'))
+  storage.setItem('riffrechnung-state-v4', 'alter Tab speichert')
+  oldKeys.set('riffrechnung-state-v4', 'alter Tab speichert')
+  await session.change(title('Unabhängiger neuer Stand'))
+  await session.resetAllLocalData()
+  assert.deepEqual(storage.entries, oldKeys)
 })
 
 test('P03: Wiederherstellen alter Revision erzeugt neue Revision und bewahrt bekannte Reservierungen', async () => {
@@ -174,7 +164,7 @@ test('P03: Wiederherstellen alter Revision erzeugt neue Revision und bewahrt bek
 })
 
 test('P03: unbekannte neuere lokale/Dateiformate werden niemals überschrieben', async () => {
-  for (const raw of ['{"storageVersion":5}', '{"schemaVersion":99}']) {
+  for (const raw of ['{"storageVersion":6}', '{"schemaVersion":99}']) {
     const { storage } = context()
     storage.setItem(STORAGE_KEY, raw)
     const session = new StorageSession({ storage, lock: sharedLock() })
@@ -208,18 +198,8 @@ test('P03: Wiederherstellungsfehler erhält auch eine ältere gültige lokale Ko
   storage.fail = null
   await recovery.restore(previous!)
   assert.equal(recovery.state.settings.issuer.name, 'Gültiger Vorgänger')
-  const archive = JSON.parse(recovery.exportRecoveryArchive())
-  expectArchive(archive)
+  assert.equal(storage.getItem(PREVIOUS_STORAGE_KEY), previous)
 })
-
-function expectArchive(archive: { previousRaw: string; recoveries: Array<{ raw: string }> }) {
-  assert.ok(archive.previousRaw)
-  assert.ok(archive.recoveries.length)
-  const report = JSON.parse(archive.recoveries.at(-1)!.raw)
-  assert.equal(report.previousRaw, '{beschädigt')
-  assert.equal(report.storageMigration.version, 1)
-  assert.equal(report.storageMigration.toStorageVersion, 4)
-}
 
 test('P03: Security beim Schreiben bestätigt nichts und lässt Wiederholung zu', async () => {
   const { storage, session } = context()

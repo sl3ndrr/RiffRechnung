@@ -1,28 +1,17 @@
-import { expectedTextless } from './documentFixtures'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { canonical } from '../src/lib/canonical'
-import { documentContent } from '../src/lib/documentProjection'
 import { createCorrectionDraft, resolveDocumentConflicts, selectInvoice } from '../src/lib/documents'
 import { saveInvoiceDraft } from '../src/lib/invoiceActions'
-import { inspectImport, parseBackup } from '../src/lib/importState'
+import { parseBackup } from '../src/lib/importState'
 import { validateBackupState } from '../src/lib/validation'
 import { assertOriginalsPreserved } from '../src/lib/safety'
-import { StorageSession, serializeBackup } from '../src/lib/storage'
+import { serializeBackup } from '../src/lib/storage'
 import { buildEpcPayload } from '../src/lib/paymentData'
 import { invoiceTotal } from '../src/lib/money'
-import { requireSuccess } from '../src/lib/result'
-import {
-  documentAt,
-  documentDraft,
-  documentFamily,
-  editable,
-  expectedConsolidatedVersions,
-  historicalOutputFixture,
-} from './documentFixtures'
-import { memoryStorage, sharedLock } from './storageHarness'
+import { documentAt, documentDraft, documentFamily, editable, historicalOutputFixture } from './documentFixtures'
 
 const issued = () =>
   saveInvoiceDraft(
@@ -71,53 +60,6 @@ test('P07: neue finale Versionen speichern Ausgabeinformationen nur außerhalb c
   const corrupt = structuredClone(state)
   Reflect.set(corrupt.documentVersions[0].content, 'snapshot', before[0].outputSnapshot)
   assert.throws(() => validateBackupState(corrupt), /content/)
-})
-
-test('P07: Schema 12→13 bewahrt alle geschützten Rohangaben, Ausgabe und vorhandene Konflikte ohne neue Archivkopie', async () => {
-  const old = historicalOutputFixture(issued()),
-    raw = JSON.stringify(old)
-  const preview = requireSuccess(inspectImport(raw)),
-    state = preview.state
-  assert.equal(preview.report?.fromSchema, 12)
-  assert.equal(preview.report?.toSchema, 15)
-  assert.equal(JSON.stringify(old), raw)
-  for (const key of [
-    'invoices',
-    'invoiceAdministration',
-    'payments',
-    'historicalSnapshotCorrections',
-    'voidedInvoiceNumbers',
-    'counters',
-    'students',
-    'guardians',
-    'settings',
-  ] as const)
-    assert.deepEqual(state[key], expectedTextless(old[key]), key)
-  assert.deepEqual(state.documentVersions, expectedConsolidatedVersions(old.documentVersions))
-  const selected = selectInvoice(state, state.invoices[0]),
-    version = old.documentVersions[0]
-  assert.deepEqual(
-    documentContent(selected),
-    documentContent(expectedTextless({ ...old.invoices[0], ...version.content }), false),
-  )
-  assert.deepEqual(selected.snapshot, version.outputSnapshot)
-  assert.equal(selected.period, version.outputPeriod)
-  assert.equal(invoiceTotal(selected), 9)
-  assert.equal(buildEpcPayload(selected, state.settings, invoiceTotal(selected)).split('\n')[7], 'EUR9.00')
-  assert.doesNotMatch(JSON.stringify(preview.report), /P09: vorhandener Rohtext|Abweichender Roh-Empfänger/)
-  const session = new StorageSession({ storage: memoryStorage(), lock: sharedLock() })
-  await session.restore(raw)
-  assert.deepEqual(session.state, state)
-  assert.deepEqual(parseBackup(session.export()), state)
-  assert.equal(requireSuccess(inspectImport(serializeBackup(state))).report, null)
-  assert.deepEqual(requireSuccess(inspectImport(raw)).state, state)
-  const corrupt = structuredClone(old)
-  corrupt.documentVersions[0].content.period = 'Ungeprüfte Manipulation'
-  assert.equal(
-    inspectImport(JSON.stringify(corrupt)).ok,
-    false,
-    'Altformat wird vor Entfernen der Kopien streng geprüft',
-  )
 })
 
 test('P07: Korrektur verwendet die Ausgabeprojektion; historische Originale, Nummern und Nachweise bleiben erhalten', () => {

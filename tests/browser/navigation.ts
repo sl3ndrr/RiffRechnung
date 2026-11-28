@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 export async function confirmBackupImport(page: Page) {
   await expect(page.getByRole('dialog')).toBeVisible()
@@ -15,6 +15,12 @@ export async function confirmBackupImport(page: Page) {
 }
 
 export async function navigateToInvoices(page: Page) {
-  const navigation = page.locator((page.viewportSize()?.width ?? 1280) <= 820 ? '.mobile-bottom-nav' : '.sidebar')
+  const navigation = page.locator('.sidebar')
   await navigation.getByRole('button', { name: 'Rechnungen', exact: true }).click()
+}
+
+export async function invoiceNote(editor: Locator): Promise<Locator> {
+  const field = editor.getByLabel('Freitext / Hinweis', { exact: true })
+  if (!(await field.isVisible())) await editor.getByText('Rechnungshinweis', { exact: true }).click()
+  return field
 }

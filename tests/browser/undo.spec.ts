@@ -1,5 +1,4 @@
 import { test, expect, type Page } from '@playwright/test'
-import { waitForThemeMotion } from './themeMotion'
 import type { AppState } from '../../src/types'
 import { saveInvoiceState } from '../../src/lib/commands'
 import { invoiceDraftFields } from '../../src/lib/invoiceDrafts'
@@ -55,7 +54,6 @@ test('3.AP5: Entwurf-Undo vor Ablauf erhält ID, Inhalt, Nummernkreis und Zwisch
   await page.clock.runFor(9000)
   await page.locator('.topbar').getByRole('radio', { name: 'Dunkel', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-  await waitForThemeMotion(page)
   await undoButton(page).click()
   await expect.poll(async () => (await stateOf(page)).invoices.length).toBe(1)
   const restored = await stateOf(page)
@@ -251,7 +249,9 @@ test('3.AP5: maximal letzte drei Undo-Toasts, unabhängige Timer und Doppelklick
   await expect.poll(async () => (await stateOf(page)).invoices.length).toBe(2)
 })
 
-test('3.AP5: Dialog und Mobilnavigation verdecken Undo nicht; Dialog-Tab erreicht den Button', async ({ page }) => {
+test('3.AP5: Dialog und kompakte Arbeitsfläche verdecken Undo nicht; Dialog-Tab erreicht den Button', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await seed(page)
   await navigateToInvoices(page)
@@ -261,8 +261,7 @@ test('3.AP5: Dialog und Mobilnavigation verdecken Undo nicht; Dialog-Tab erreich
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Löschen von Entwurf rückgängig machen', exact: true })).toBeVisible()
   const box = await undoButton(page).boundingBox()
-  const nav = await page.locator('.mobile-bottom-nav').boundingBox()
-  expect(box!.y + box!.height).toBeLessThan(nav!.y)
+  expect(box!.y + box!.height).toBeLessThan(page.viewportSize()!.height)
   const top = await undoButton(page).evaluate((element) => {
     const rect = element.getBoundingClientRect()
     return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))

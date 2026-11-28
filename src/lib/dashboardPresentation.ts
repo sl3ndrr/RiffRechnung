@@ -2,6 +2,12 @@ import { calendarDaysBetween } from './calendar'
 import type { DashboardOpenItem, DashboardStats } from './dashboardStats'
 import { sumCents } from './money'
 
+const currentMonthFormatter = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' })
+
+export function dashboardMonthLabel(now: Date): string {
+  return currentMonthFormatter.format(now)
+}
+
 /** Local hours: morning 05–10, day 11–17, evening 18–04. */
 export function dashboardGreeting(name: string, now: Date): string {
   const hour = now.getHours()
@@ -22,7 +28,7 @@ export function dashboardMonthlyAverage(monthly: DashboardStats['monthly'], now:
   return Math.round(sumCents(monthly.months.map(({ cents }) => cents)) / divisor)
 }
 
-/** Bereits überfällige Ansprüche stehen im Fehlerchip; hier folgt der nächste Termin. */
+/** Der früheste Termin unter den noch nicht überfälligen Ansprüchen. */
 export function dashboardNextDue(items: readonly DashboardOpenItem[]): DashboardOpenItem | null {
   return (
     items

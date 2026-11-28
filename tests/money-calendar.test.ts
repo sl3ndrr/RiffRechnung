@@ -1,5 +1,3 @@
-import { expectedConsolidatedVersions } from './documentFixtures'
-import { normalizeLegacyRecipients } from '../src/lib/legacyContactsRecipients'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
@@ -12,12 +10,18 @@ import {
   moneyErrors,
   sumCents,
 } from '../src/lib/money'
-import { addCalendarDays, calendarParts, localToday, shiftCalendarMonths } from '../src/lib/calendar'
+import {
+  addCalendarDays,
+  calendarParts,
+  calendarWeekdayLabel,
+  localToday,
+  shiftCalendarMonths,
+} from '../src/lib/calendar'
 import { itemNumberInput, parseDecimalInput } from '../src/lib/values'
 import { createEmptyInvoiceDraft } from '../src/lib/invoiceDrafts'
 import { prepareInvoiceCopy, saveInvoiceState } from '../src/lib/commands'
 import { changeInvoiceStatus, saveInvoiceDraft } from '../src/lib/invoiceActions'
-import { captureLegacyDocuments, inspectImport } from '../src/lib/importState'
+import { inspectImport } from '../src/lib/importState'
 import { selectInvoice } from '../src/lib/documents'
 import { buildEpcPayload } from '../src/lib/paymentData'
 import { invoiceTotal } from '../src/lib/money'
@@ -25,9 +29,8 @@ import { nextInvoiceAllocation } from '../src/lib/invoiceNumbering'
 import { outputItemTotal, outputUnitPrice } from '../src/lib/invoiceOutput'
 import { validateBackupState } from '../src/lib/validation'
 import { requireSuccess } from '../src/lib/result'
-import { serializeBackup, StorageSession, STORAGE_KEY } from '../src/lib/storage'
-import { documentAt, documentDraft, documentFamily, legacyFixture, legacyVersionedFixture } from './documentFixtures'
-import { memoryStorage, sharedLock } from './storageHarness'
+import { serializeBackup } from '../src/lib/storage'
+import { documentAt, documentDraft, documentFamily, historicalOutputFixture } from './documentFixtures'
 
 const line = (quantity: number, unitPrice: number) => ({ ...documentDraft().items[0], quantity, unitPrice })
 
@@ -50,7 +53,7 @@ test('P05: Halbcentgrenzen, Viertelstunden, Hundertstel, Untercentpreise und Pos
   assert.equal(invoiceTotalCents({ items: [line(0.5, 0.01), line(0.5, 0.01)] }), 2)
   const fresh = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
   assert.equal(outputUnitPrice(selectInvoice(fresh, fresh.invoices[0]), line(1, 1.005)), '1,005\u00a0€')
-  const old = v4Fixture()
+  const old = historicalOutputFixture(fresh)
   assert.equal(
     outputUnitPrice({ ...old.invoices[0], issuedAmounts: old.documentVersions[0].amounts }, line(1, 1.005)),
     '1,01\u00a0€',
@@ -113,80 +116,6 @@ test('P05: Grenzen/Überläufe liefern Fehler; JSON und Eingaben verlieren keine
   assert.equal(saveInvoiceState(state, draft, true, documentAt).ok, false)
   assert.equal(JSON.stringify(state), before)
   assert.equal(nextInvoiceAllocation(state, draft.invoiceDate, draft.studentIds).sequence, 1)
-})
-
-function v4Fixture() {
-  const current = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
-  const captured = captureLegacyDocuments(legacyFixture(current))
-  Reflect.deleteProperty(captured.settings, 'invoiceProfile')
-  Reflect.deleteProperty(captured.settings, 'taxIdentifier')
-  const legacyPayments = captured.payments.map((payment) => {
-    const legacy = { ...payment }
-    Reflect.deleteProperty(legacy, 'paymentDayStatus')
-    Reflect.deleteProperty(legacy, 'legacyPaymentDay')
-    return legacy
-  })
-  return { ...legacyVersionedFixture(captured, 4), payments: legacyPayments }
-}
-
-test('P05/P08: Schema 4 → 7 bewahrt Originale; Entwürfe zeigen Änderungen, Import/Reload sind idempotent', async () => {
-  const old = v4Fixture()
-  const draft = {
-    ...structuredClone(old.invoices[0]),
-    id: 'old-draft',
-    status: 'draft' as const,
-    number: null,
-    sequence: null,
-    items: [line(0.75, 10.1)],
-  }
-  delete draft.versionId
-  delete draft.snapshot
-  draft.items[0].id = 'old-draft-position'
-  old.invoices.push(draft)
-  const raw = '\uFEFF' + JSON.stringify(old, null, 2) + '\r\n'
-  const preview = requireSuccess(inspectImport(raw))
-  assert.equal(preview.rawData, raw)
-  assert.equal(preview.report?.fromSchema, 4)
-  assert.equal(preview.report?.toSchema, 15)
-  assert.ok(
-    preview.report?.changes.some(
-      (change) => change.path.endsWith('amountReview') && change.before === 757 && change.after === 758,
-    ),
-  )
-  assert.deepEqual(
-    preview.state.documentVersions,
-    expectedConsolidatedVersions(normalizeLegacyRecipients(old).documentVersions),
-  )
-  assert.equal(invoiceTotal(selectInvoice(preview.state, preview.state.invoices[0])), 7.57)
-  assert.equal(invoiceTotal(preview.state.invoices[1]), 7.58)
-  assert.throws(() => changeInvoiceStatus(preview.state, draft.id, 'sent', documentAt), /Editor/)
-  // Actual review text/amounts are asserted in the P05 Chromium test (Modal uses a portal).
-  const accepted = saveInvoiceDraft(preview.state, { ...preview.state.invoices[1] }, true, documentAt)
-  assert.equal(accepted.documentVersions[1].amounts.totalCents, 758)
-  assert.equal(accepted.documentVersions[1].amounts.calculation, 'decimal-v1')
-  assert.equal(accepted.documentVersions[0].amounts.totalCents, 757)
-  const storage = memoryStorage(),
-    lock = sharedLock()
-  const session = new StorageSession({ storage, lock })
-  await session.restore(raw)
-  const archive = [...storage.entries.entries()].find(([key]) => key.includes('-recovery-'))!
-  assert.equal(JSON.parse(archive[1]).sourceRaw, raw)
-  const reloaded = new StorageSession({ storage, lock })
-  assert.deepEqual(
-    reloaded.state.documentVersions,
-    expectedConsolidatedVersions(normalizeLegacyRecipients(old).documentVersions),
-  )
-  assert.equal(requireSuccess(inspectImport(storage.getItem(STORAGE_KEY)!)).report, null)
-  assert.equal(requireSuccess(inspectImport(serializeBackup(accepted))).report, null)
-  validateBackupState(JSON.parse(JSON.stringify(accepted)))
-  const future = JSON.stringify({ ...old, schemaVersion: 16 })
-  assert.equal(inspectImport(future).ok, false)
-  storage.setItem(STORAGE_KEY, future)
-  await assert.rejects(
-    () => new StorageSession({ storage, lock }).restore(serializeBackup(accepted)),
-    /neuere|schreibgeschützt/,
-  )
-  assert.equal(storage.getItem(STORAGE_KEY), future)
 })
 
 test('P05: neue Versionen, EPC, Register und Ausgabe stimmen nach Reload überein', () => {
@@ -269,4 +198,13 @@ test('P05: Europe/Berlin und UTC – Mitternacht, Sommerzeit, Zahlungstag, Kopie
     if (previous === undefined) delete process.env.TZ
     else process.env.TZ = previous
   }
+})
+
+test('Wochentage sind über Sommerzeit, Monatsgrenzen und Schaltjahre gregorianisch stabil', () => {
+  assert.equal(calendarWeekdayLabel('2026-03-29'), 'Sonntag')
+  assert.equal(calendarWeekdayLabel('2026-03-30'), 'Montag')
+  assert.equal(calendarWeekdayLabel('2026-10-25'), 'Sonntag')
+  assert.equal(calendarWeekdayLabel('2026-11-30'), 'Montag')
+  assert.equal(calendarWeekdayLabel('2027-01-01'), 'Freitag')
+  assert.equal(calendarWeekdayLabel('2028-02-29'), 'Dienstag')
 })

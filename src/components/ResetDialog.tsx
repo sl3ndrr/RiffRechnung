@@ -90,7 +90,7 @@ export function ResetDialog({
       }
     >
       <p id={descriptionId}>
-        {demo ? 'Alle Beispieldaten dieser Demo' : 'Alle lokalen Daten von RiffRechnung auf diesem Gerät'} werden
+        {demo ? 'Alle Beispieldaten dieser Demo' : 'Alle Daten dieses lokalen RiffRechnung-Arbeitsbereichs'} werden
         unwiderruflich gelöscht: Rechnungen und Belegversionen, Zahlungen, Personen, Einstellungen,
         Nummernreservierungen und lokale Wiederherstellungskopien. Auch ungespeicherte Änderungen werden verworfen.
         Heruntergeladene Backups bleiben erhalten.

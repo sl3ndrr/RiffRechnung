@@ -1,7 +1,7 @@
 {
   "name": "riffrechnung",
   "private": true,
-  "version": "1.2.2",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,6 @@
     "test:bundle": "node scripts/bundle-tests.mjs",
     "test:browser": "playwright test",
     "test:smoke": "playwright test --config=playwright.smoke.config.ts",
-    "test:migrations": "node scripts/migration-tests.mjs",
     "format": "prettier --write src tests scripts *.{ts,js}",
     "format:check": "prettier --check src tests scripts *.{ts,js}"
   },

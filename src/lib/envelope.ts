@@ -1,23 +1,9 @@
 import { canonical } from './canonical'
 export { canonical } from './canonical'
 import type { AppState } from '../types'
-import { validateBackupState } from './validation'
-import {
-  validateLegacyV3Structure,
-  validateLegacyV4Structure,
-  validateLegacyV5Structure,
-  validateLegacyV6Structure,
-  validateLegacyV7Structure,
-  validateLegacyV8Structure,
-  validateLegacyV9Structure,
-  validateLegacyV10Structure,
-  validateLegacyV11Structure,
-  validateLegacyV12Structure,
-  validateLegacyV13Structure,
-  validateLegacyV14Structure,
-} from './legacyValidation'
+import { backupObject, backupTimestamp, validateBackupState } from './validation'
+import { BACKUP_SCHEMA_VERSION, STORAGE_VERSION } from './storageFormat'
 
-export const STORAGE_VERSION = 4
 export interface RevisionRef {
   commitId: string
   revision: number
@@ -25,13 +11,13 @@ export interface RevisionRef {
 }
 export interface StorageEnvelope {
   app: 'riffrechnung'
-  storageVersion: 4
-  schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15
+  storageVersion: typeof STORAGE_VERSION
+  schemaVersion: typeof BACKUP_SCHEMA_VERSION
   datasetId: string
   commitId: string
   revision: number
   savedAt: string
-  operation: 'edit' | 'restore' | 'adopt' | 'reset'
+  operation: 'edit' | 'restore' | 'reset'
   ancestors: RevisionRef[]
   source: { datasetId: string | null; revision: number | null; fingerprint: string } | null
   data: AppState
@@ -49,7 +35,7 @@ const revision = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 const keys = (value: object, allowed: string) => Object.keys(value).every((key) => allowed.split(' ').includes(key))
 
-export function validateEnvelope(value: unknown, allowLegacy = false): asserts value is StorageEnvelope {
+export function validateEnvelope(value: unknown): asserts value is StorageEnvelope {
   if (!value || typeof value !== 'object') throw new Error('Ungültiger Speicherumschlag.')
   const e = value as StorageEnvelope
   if (e.storageVersion !== STORAGE_VERSION)
@@ -57,36 +43,22 @@ export function validateEnvelope(value: unknown, allowLegacy = false): asserts v
   if (
     !keys(e, 'app storageVersion schemaVersion datasetId commitId revision savedAt operation ancestors source data') ||
     e.app !== 'riffrechnung' ||
-    (e.schemaVersion !== 15 &&
-      !(
-        allowLegacy &&
-        (e.schemaVersion === 3 ||
-          e.schemaVersion === 4 ||
-          e.schemaVersion === 5 ||
-          e.schemaVersion === 6 ||
-          e.schemaVersion === 7 ||
-          e.schemaVersion === 8 ||
-          e.schemaVersion === 9 ||
-          e.schemaVersion === 10 ||
-          e.schemaVersion === 11 ||
-          e.schemaVersion === 12 ||
-          e.schemaVersion === 13 ||
-          e.schemaVersion === 14)
-      )) ||
+    e.schemaVersion !== BACKUP_SCHEMA_VERSION ||
     !id(e.datasetId) ||
     !id(e.commitId) ||
     !revision(e.revision) ||
-    typeof e.savedAt !== 'string' ||
-    Number.isNaN(Date.parse(e.savedAt)) ||
-    !['edit', 'restore', 'adopt', 'reset'].includes(e.operation) ||
+    !['edit', 'restore', 'reset'].includes(e.operation) ||
     !Array.isArray(e.ancestors)
   )
     throw new Error('Ungültiger Speicherumschlag oder Revisionszähler.')
+  backupTimestamp(e.savedAt, 'savedAt')
   let last = 0
   const ids = new Set([e.commitId])
   for (const ref of e.ancestors) {
     if (
       !ref ||
+      typeof ref !== 'object' ||
+      Array.isArray(ref) ||
       !keys(ref, 'commitId revision fingerprint') ||
       !id(ref.commitId) ||
       !hash(ref.fingerprint) ||
@@ -102,27 +74,18 @@ export function validateEnvelope(value: unknown, allowLegacy = false): asserts v
   if (
     e.source !== null &&
     (!e.source ||
+      typeof e.source !== 'object' ||
+      Array.isArray(e.source) ||
       !keys(e.source, 'datasetId revision fingerprint') ||
       !hash(e.source.fingerprint) ||
       (e.source.datasetId !== null && !id(e.source.datasetId)) ||
-      (e.source.revision !== null && !revision(e.source.revision)))
+      (e.source.revision !== null && !revision(e.source.revision)) ||
+      (e.source.datasetId === null) !== (e.source.revision === null))
   )
     throw new Error('Ungültige Wiederherstellungsquelle.')
-  if (e.schemaVersion !== (e.data as { schemaVersion: number }).schemaVersion)
+  if (e.schemaVersion !== backupObject(e.data, 'data').schemaVersion)
     throw new Error('Backup-Umschlag und Daten haben unterschiedliche Formatversionen.')
-  if (e.schemaVersion === 3) validateLegacyV3Structure(e.data)
-  else if (e.schemaVersion === 4) validateLegacyV4Structure(e.data)
-  else if (e.schemaVersion === 5) validateLegacyV5Structure(e.data)
-  else if (e.schemaVersion === 6) validateLegacyV6Structure(e.data)
-  else if (e.schemaVersion === 7) validateLegacyV7Structure(e.data)
-  else if (e.schemaVersion === 8) validateLegacyV8Structure(e.data)
-  else if (e.schemaVersion === 9) validateLegacyV9Structure(e.data)
-  else if (e.schemaVersion === 10) validateLegacyV10Structure(e.data)
-  else if (e.schemaVersion === 11) validateLegacyV11Structure(e.data)
-  else if (e.schemaVersion === 12) validateLegacyV12Structure(e.data)
-  else if (e.schemaVersion === 13) validateLegacyV13Structure(e.data)
-  else if (e.schemaVersion === 14) validateLegacyV14Structure(e.data)
-  else validateBackupState(e.data)
+  validateBackupState(e.data)
 }
 
 export async function reference(envelope: StorageEnvelope): Promise<RevisionRef> {

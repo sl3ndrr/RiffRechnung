@@ -1,14 +1,11 @@
-import { confirmBackupImport } from './navigation'
-import { expectedTextless } from '../documentFixtures'
-import { expectedConsolidatedVersions, historicalOutputFixture } from '../documentFixtures'
-import { cleanLegacyContacts, normalizeLegacyRecipients } from '../../src/lib/legacyContactsRecipients'
-import { stripLegacyTaxFields } from '../../src/lib/legacyTaxFields'
+import { testOrigin } from './testOrigin'
+import { invoiceNote, confirmBackupImport } from './navigation'
+import { historicalOutputFixture } from '../documentFixtures'
 import { test, expect, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
 import type { AppState } from '../../src/types'
-import { documentDraft, documentFamily, documentAt, legacyFixture } from '../documentFixtures'
+import { documentDraft, documentFamily, documentAt } from '../documentFixtures'
 import { saveInvoiceDraft } from '../../src/lib/invoiceActions'
 import { parseBackup, serializeBackup, STORAGE_KEY } from '../../src/lib/storage'
 
@@ -57,50 +54,6 @@ async function pdfText(
     await rendering.close()
   }
 }
-
-test('AP6 Browser/PDF: eingefrorene Schema-7-Belege bewahren Nichtsteuerdaten nach Migration, Druck und Reload', async ({
-  page,
-}, testInfo) => {
-  const gold = JSON.parse(readFileSync('tests/fixtures/schema7-audit.json', 'utf8')) as {
-    issuedCorrected: AppState
-    oldestSeparate: AppState
-  }
-  for (const original of [gold.issuedCorrected, gold.oldestSeparate]) {
-    await page.goto('/')
-    await page.evaluate(() => localStorage.clear())
-    await page.evaluate(async (raw) => {
-      const path = '/src/lib/storage.ts'
-      const { StorageSession } = await import(path)
-      await new StorageSession().restore(raw)
-    }, JSON.stringify(original))
-    await page.reload()
-    const after = await stateOf(page)
-    const expected = expectedTextless(
-      normalizeLegacyRecipients(cleanLegacyContacts(stripLegacyTaxFields(original).value)),
-    )
-    expected.documentVersions = expectedConsolidatedVersions(expected.documentVersions)
-    const retainedSettings = { ...expected.settings }
-    Reflect.deleteProperty(retainedSettings, 'numberPattern')
-    Reflect.deleteProperty(retainedSettings, 'resetNumberAnnually')
-    expect({ ...after, schemaVersion: 7, counters: expected.counters, settings: retainedSettings }).toEqual({
-      ...expected,
-      settings: retainedSettings,
-    })
-    for (const [key, count] of Object.entries(expected.counters))
-      expect(after.counters[key]).toBeGreaterThanOrEqual(count)
-    const separate = after.invoices.find((entry) => entry.recipientStrategy === 'separate')!
-    const printed = await pdfText(page, after, separate.id)
-    expect(printed.text).toContain(separate.number!)
-    expect(printed.text).toContain('Empfaenger B')
-    expect(printed.text).not.toContain('Empfaenger A')
-    await testInfo.attach(
-      `ap6-${after.documentVersions.find((entry) => entry.id === separate.versionId)!.provenance}.pdf`,
-      { body: printed.pdf, contentType: 'application/pdf' },
-    )
-    await page.reload()
-    expect(await stateOf(page)).toEqual(after)
-  }
-})
 
 test('AP3 Browser/PDF: Adressloser Entwurf und 250-Euro-Beleg bleiben nach Stammdatenänderung druckgleich', async ({
   page,
@@ -185,7 +138,7 @@ test('P04 Browser/PDF: finalisieren, Personen löschen, Original drucken, korrig
   await dialog.getByLabel(/Gelöschte empfangende Person/).selectOption('g-b')
   await dialog.getByLabel(/Einzelpreis/).fill('20')
   await dialog.getByLabel('Datum', { exact: true }).fill('2026-09-02')
-  await dialog.getByLabel('Freitext / Hinweis', { exact: true }).fill('Korrigierter Hinweis')
+  await (await invoiceNote(dialog)).fill('Korrigierter Hinweis')
   await expect(dialog.getByRole('button', { name: 'Finalisieren', exact: true })).toBeEnabled()
   await dialog.getByRole('button', { name: 'Finalisieren', exact: true }).click()
   await expect(dialog).not.toBeVisible()
@@ -218,7 +171,7 @@ test('P04 Browser: Zahlungen manuell zuordnen, archivieren und vollständiges Ba
   await page.getByLabel('Korrekturgrund', { exact: true }).fill('Textkorrektur nach Zahlung')
   await page.getByRole('button', { name: 'Korrekturentwurf erzeugen', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Korrekturentwurf bearbeiten' })
-  await dialog.getByLabel('Freitext / Hinweis', { exact: true }).fill('Präzisierte Einleitung')
+  await (await invoiceNote(dialog)).fill('Präzisierte Einleitung')
   await dialog.getByLabel('Rechnungsdatum', { exact: true }).fill('2027-01-02')
   await dialog.getByRole('button', { name: 'Finalisieren', exact: true }).click()
   await expect(dialog).not.toBeVisible()
@@ -246,7 +199,7 @@ test('P04 Browser: Zahlungen manuell zuordnen, archivieren und vollständiges Ba
   const buffer = await readFile((await download.path())!)
   expect(parseBackup(buffer.toString())).toEqual(before)
   // Fresh origin storage in a separate browser context, synthetic backup only.
-  const destination = await context.browser()!.newContext({ baseURL: 'http://127.0.0.1:4173' })
+  const destination = await context.browser()!.newContext({ baseURL: testOrigin })
   try {
     const next = await destination.newPage()
     await next.goto('/')
@@ -306,7 +259,7 @@ test('AP1 Browser/PDF: gemeinsame Rechnung ohne Aufteilung, Export und Import', 
       `Exportdatei mit ${buffer.length} Byte konnte nicht geprüft werden: ${error instanceof Error ? error.message : String(error)}`,
     )
   }
-  const destination = await page.context().browser()!.newContext({ baseURL: 'http://127.0.0.1:4173' })
+  const destination = await page.context().browser()!.newContext({ baseURL: testOrigin })
   try {
     const imported = await destination.newPage()
     await imported.goto('/')
@@ -323,133 +276,14 @@ test('AP1 Browser/PDF: gemeinsame Rechnung ohne Aufteilung, Export und Import', 
   }
 })
 
-test('AP1 Browser: ein offener Altentwurf verlangt sichtbare Prüfung und ausdrückliche Übernahme', async ({ page }) => {
-  const state = documentFamily()
-  const source = saveInvoiceDraft(state, documentDraft(), false, documentAt).invoices[0]
-  state.invoices = [{ ...source, recipientStrategy: 'separate' }]
-  await seed(page, state)
-  await invoices(page)
-  await page.getByRole('button', { name: 'Entwurf', exact: true }).click()
-  await expect(page.getByText(/Historischer Aufteilungsentwurf: Bitte öffnen/)).toBeVisible()
-  await page.locator('.invoice-detail').getByRole('button', { name: 'Bearbeiten', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Entwurf bearbeiten' })
-  await expect(dialog.getByRole('textbox', { name: 'Beschreibung' })).toHaveValue('Originaler Unterricht')
-  await expect(dialog.getByText('Nach Empfänger:innen aufteilen')).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Als gemeinsamen Entwurf übernehmen' }).click()
-  await expect(dialog.getByRole('alert')).toContainText('alle Angaben')
-  for (const field of ['Empfänger', 'Lernende', 'Positionen', 'Freitext'])
-    await dialog.getByRole('checkbox', { name: `${field} geprüft` }).check()
-  await dialog.getByRole('button', { name: 'Als gemeinsamen Entwurf übernehmen' }).click()
-  await expect(dialog).not.toBeVisible()
-  const converted = await stateOf(page)
-  expect(converted.invoices).toHaveLength(1)
-  expect(converted.invoices[0].recipientStrategy).toBe('joint')
-  expect(converted.invoices[0].number).toBeNull()
-  expect(converted.counters).toEqual(state.counters)
-})
-
-test('AP1 Browser: importierter Altentwurf mit mehreren Empfängern braucht neue Wahl', async ({ page }) => {
-  const state = documentFamily()
-  const source = saveInvoiceDraft(state, documentDraft(), false, documentAt).invoices[0]
-  state.invoices = [
-    {
-      ...source,
-      recipients: ['g-a', 'g-b'].map((id) => ({ type: 'guardian' as const, id })),
-      recipientStrategy: 'separate',
-    },
-  ]
-  await seed(page, state)
-  await invoices(page)
-  await page.getByRole('button', { name: 'Entwurf', exact: true }).click()
-  await page.locator('.invoice-detail').getByRole('button', { name: 'Bearbeiten', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Entwurf bearbeiten' })
-  await expect(dialog.getByText(/Ursprüngliche Empfänger: Empfaenger A, Empfaenger B/)).toBeVisible()
-  await dialog.getByRole('button', { name: 'Als gemeinsamen Entwurf übernehmen' }).click()
-  expect((await stateOf(page)).invoices[0].recipientStrategy).toBe('separate')
-  const chooser = dialog.getByRole('group', { name: 'Empfänger für den neuen gemeinsamen Entwurf ausdrücklich wählen' })
-  await chooser.getByText('Empfaenger A').click()
-  await chooser.getByText('Empfaenger B').click()
-  for (const field of ['Empfänger', 'Lernende', 'Positionen', 'Freitext'])
-    await dialog.getByRole('checkbox', { name: `${field} geprüft` }).check()
-  await dialog.getByRole('button', { name: 'Als gemeinsamen Entwurf übernehmen' }).click()
-  await expect(dialog).not.toBeVisible()
-  const converted = await stateOf(page)
-  expect(converted.invoices).toHaveLength(1)
-  expect(converted.invoices[0].id).not.toBe(source.id)
-  expect(converted.invoices[0].recipients.map((ref) => ref.id)).toEqual(['g-a', 'g-b'])
-  expect(converted.invoices[0].recipientStrategy).toBe('joint')
-  expect(converted.invoices[0].number).toBeNull()
-})
-
-test('P04 Browser: Schema-3-Umstieg zeigt Konflikte und behält die unveränderten Eingangsbytes', async ({
-  page,
-}, testInfo) => {
-  await page.goto('/')
-  const legacy = legacyFixture(saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt))
-  legacy.invoices[0].guardianIds = ['g-b']
-  Object.assign(legacy.invoices[0].snapshot!, { accountHolder: '', iban: '', bic: '', bankName: '' })
-  Object.assign(legacy.settings, { accountHolder: 'HEUTIGES KONTO', bic: 'MARKDEF1100', bankName: 'HEUTIGE BANK' })
-  const raw = JSON.stringify(
-    {
-      app: 'riffrechnung',
-      storageVersion: 4,
-      schemaVersion: 3,
-      datasetId: 'legacy-dataset',
-      commitId: 'legacy-commit',
-      revision: 8,
-      savedAt: documentAt,
-      operation: 'edit',
-      ancestors: [],
-      source: null,
-      data: legacy,
-    },
-    null,
-    2,
-  )
-  await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), { key: STORAGE_KEY, raw })
-  await page.reload()
-  await expect(page.getByRole('heading', { name: 'Lokale Daten benötigen Wiederherstellung' })).toBeVisible()
-  await page.getByRole('button', { name: 'Altformat und Reparatur prüfen', exact: true }).click()
-  await expect(page.getByText(/Zuordnung und Snapshot-Empfänger widersprechen/)).toBeVisible()
-  expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBe(raw)
-  await confirmBackupImport(page)
-  await expect(page.getByText(/Wiederherstellung lokal gespeichert/)).toBeVisible()
-  await page.reload()
-  const state = await stateOf(page)
-  expect(state.schemaVersion).toBe(15)
-  expect(state.documentVersions[0].provenance).toBe('oldest-available')
-  await invoices(page)
-  await page.getByRole('button', { name: '2026-0001-a', exact: true }).click()
-  await expect(page.getByText('Historische Abweichungen', { exact: true })).toBeVisible()
-  await page.getByText('Gesicherte Ausgabeangaben', { exact: true }).click()
-  await expect(page.locator('.document-history dd').filter({ hasText: /^Leer$/ })).toHaveCount(4)
-  await expect(page.locator('.invoice-detail__header')).toContainText('Empfaenger A')
-  const printed = await pdfText(page, state, state.invoices[0].id)
-  expect(printed.text).toContain('Empfaenger A')
-  expect(printed.text).not.toMatch(/Empfaenger B|HEUTIGES KONTO|HEUTIGE BANK|MARKDEF1100|DE02/)
-  expect(state.documentVersions[0].outputSnapshot.iban).toBe('')
-  await testInfo.attach('historische-leere-kontofelder.pdf', { body: printed.pdf, contentType: 'application/pdf' })
-  const archives = await page.evaluate(() =>
-    Object.keys(localStorage)
-      .filter((key) => key.includes('-recovery-'))
-      .map((key) => JSON.parse(localStorage.getItem(key)!)),
-  )
-  expect(archives[0].sourceRaw).toBe(raw)
-  expect(archives[0].previousRaw).toBe(raw)
-})
-
-test('P05 Browser: Altentwurf prüfen; Editor, Liste, EPC und PDF auf Cent', async ({ page }, testInfo) => {
+test('P05 Browser: Editor, Liste, EPC und PDF zeigen denselben Centbetrag', async ({ page }, testInfo) => {
   const state = saveInvoiceDraft(documentFamily(), documentDraft(), false, documentAt)
-  delete state.invoices[0].calculation // synthetic pre-P05 draft after migration
   await seed(page, state)
   await invoices(page)
   await page.getByRole('button', { name: 'Entwurf', exact: true }).click()
   await expect(page.locator('.position-summary')).toContainText('7,58')
   await page.locator('.invoice-detail').getByRole('button', { name: 'Bearbeiten', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Entwurf bearbeiten' })
-  await expect(editor.getByRole('status')).toContainText('Dezimalberechnung prüfen')
-  await expect(editor.getByRole('status')).toContainText('7,57')
-  await expect(editor.getByRole('status')).toContainText('7,58')
   await expect(editor.locator('.modal-total')).toContainText('7,58')
   await editor.getByRole('button', { name: 'Finalisieren', exact: true }).click()
   await expect(editor).not.toBeVisible()
@@ -474,22 +308,17 @@ test('P05 Browser: Altentwurf prüfen; Editor, Liste, EPC und PDF auf Cent', asy
   await testInfo.attach('dezimal-7-58.pdf', { body: pdf.pdf, contentType: 'application/pdf' })
 })
 
-test('P05 Browser/PDF: historisch gesicherter Halbcentfehler bleibt nach Import und Reload original', async ({
-  page,
-}, testInfo) => {
-  const { captureLegacyDocuments } = await import('../../src/lib/importState')
-  const legacy = captureLegacyDocuments(
-    legacyFixture(saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)),
-  )
-  expect(legacy.documentVersions[0].amounts.totalCents).toBe(757)
-  await seed(page, parseBackup(JSON.stringify(legacy)))
+test('P05 Browser/PDF: gesicherter Halbcentbetrag bleibt nach Import und Reload exakt', async ({ page }, testInfo) => {
+  const issued = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
+  expect(issued.documentVersions[0].amounts.totalCents).toBe(758)
+  await seed(page, issued)
   await page.reload()
   const restored = await stateOf(page)
-  expect(restored.documentVersions).toEqual(legacy.documentVersions)
+  expect(restored.documentVersions).toEqual(issued.documentVersions)
   const pdf = await pdfText(page, restored, restored.invoices[0].id)
-  expect(pdf.text).toContain('7,57')
-  expect(pdf.text).not.toContain('7,58')
-  await testInfo.attach('historisch-7-57.pdf', { body: pdf.pdf, contentType: 'application/pdf' })
+  expect(pdf.text).toContain('7,58')
+  expect(pdf.text).not.toContain('7,57')
+  await testInfo.attach('gesichert-7-58.pdf', { body: pdf.pdf, contentType: 'application/pdf' })
 })
 
 test('AP5 Browser/PDF: Selbstzahlerin und Minderjähriger mit zwei Empfängern von Anlage bis Import/Reload', async ({
@@ -509,6 +338,7 @@ test('AP5 Browser/PDF: Selbstzahlerin und Minderjähriger mit zwei Empfängern v
     await expect(dialog.getByLabel('Vorname *')).toHaveCount(0)
     await expect(dialog.getByText('IBAN / Zahlungsinfo (optional)')).toHaveCount(0)
     await expect(dialog.getByText('Interne Notiz')).toHaveCount(0)
+    await dialog.getByText('Kontakt & Anschrift', { exact: true }).click()
     await dialog.getByLabel('E-Mail').fill(name.startsWith('Alex') ? 'alex@example.org' : 'robin@example.org')
     await dialog.getByLabel('Straße & Hausnummer').fill('Beispielweg 3')
     await dialog.getByLabel('PLZ').fill('12345')
@@ -521,6 +351,7 @@ test('AP5 Browser/PDF: Selbstzahlerin und Minderjähriger mit zwei Empfängern v
   await adult.getByLabel('Name *').fill('Eva Selbst')
   await adult.getByText('Zahlt selbst', { exact: true }).click()
   await expect(adult.getByRole('radio', { name: 'Zahlt selbst' })).toBeChecked()
+  await adult.getByText('Kontakt & Anschrift', { exact: true }).click()
   await adult.getByLabel('E-Mail').fill('eva@example.org')
   await adult.getByLabel('Straße & Hausnummer').fill('Erwachsenenweg 8')
   await adult.getByLabel('PLZ').fill('12345')
@@ -592,7 +423,7 @@ test('AP5 Browser/PDF: Selbstzahlerin und Minderjähriger mit zwei Empfängern v
   await page.getByRole('button', { name: 'JSON exportieren', exact: true }).click()
   const buffer = await readFile((await (await download).path())!)
   expect(parseBackup(buffer.toString())).toEqual(before)
-  const destination = await context.browser()!.newContext({ baseURL: 'http://127.0.0.1:4173' })
+  const destination = await context.browser()!.newContext({ baseURL: testOrigin })
   try {
     const imported = await destination.newPage()
     await imported.goto('/')
@@ -609,7 +440,7 @@ test('AP5 Browser/PDF: Selbstzahlerin und Minderjähriger mit zwei Empfängern v
   }
 })
 
-test('P07 Browser/PDF: Schema-12-Konflikte behalten dieselbe Ansicht, Druckausgabe und GiroCode nach Migration und Stammdatenänderung', async ({
+test('P07 Browser/PDF: Gesicherte Ausgabe und GiroCode bleiben nach Wiederherstellung und Stammdatenänderung gleich', async ({
   page,
 }, testInfo) => {
   const issued = saveInvoiceDraft(
@@ -625,28 +456,21 @@ test('P07 Browser/PDF: Schema-12-Konflikte behalten dieselbe Ansicht, Druckausga
     documentAt,
   )
   const old = historicalOutputFixture(issued),
-    raw = JSON.stringify(old),
     invoiceId = old.invoices[0].id
   const before = await pdfText(page, old, invoiceId)
   await page.goto('/')
-  await page.evaluate(
-    ({ raw, key }) => {
-      localStorage.clear()
-      localStorage.setItem(key, raw)
-    },
-    { raw, key: STORAGE_KEY },
-  )
-  await page.reload()
-  await expect(page.getByRole('heading', { name: 'Lokale Daten benötigen Wiederherstellung' })).toBeVisible()
-  await page.getByRole('button', { name: 'Altformat und Reparatur prüfen' }).click()
-  expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBe(raw)
+  await page.getByRole('button', { name: 'Einstellungen', exact: true }).first().click()
+  await page.locator('#backup input[type=file]').setInputFiles({
+    name: 'gesicherte-ausgabe.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(serializeBackup(old)),
+  })
+  expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBeNull()
   await confirmBackupImport(page)
   await expect(page.getByText(/Wiederherstellung lokal gespeichert/)).toBeVisible()
   await page.reload()
   const migrated = await stateOf(page)
-  expect(migrated.schemaVersion).toBe(15)
-  expect(migrated.invoices).toEqual(expectedTextless(old.invoices))
-  expect(migrated.documentVersions).toEqual(expectedConsolidatedVersions(old.documentVersions))
+  expect(migrated).toEqual(old)
   await invoices(page)
   await page.getByRole('button', { name: migrated.invoices[0].number!, exact: true }).click()
   await expect(page.locator('.invoice-detail__amount')).toContainText('9,00')
@@ -680,5 +504,5 @@ test('P07 Browser/PDF: Schema-12-Konflikte behalten dieselbe Ansicht, Druckausga
   expect(after.text).toContain('9,00')
   expect(after.text).not.toContain('Zwischensumme') // Legacy item sum differs from the frozen total.
   expect(after.text).not.toMatch(/HEUTIG|Abweichender Roh/)
-  await testInfo.attach('p07-migrierter-beleg.pdf', { body: after.pdf, contentType: 'application/pdf' })
+  await testInfo.attach('p07-gesicherter-beleg.pdf', { body: after.pdf, contentType: 'application/pdf' })
 })

@@ -8,10 +8,8 @@ import { effectiveStatus } from '../src/lib/invoiceOutput'
 import { nextInvoiceAllocation } from '../src/lib/invoiceNumbering'
 import { validateBackupState } from '../src/lib/validation'
 import { assertOriginalsPreserved } from '../src/lib/safety'
-import { serializeBackup, StorageSession, STORAGE_KEY } from '../src/lib/storage'
-import { requireSuccess } from '../src/lib/result'
-import { documentAt, documentDraft, documentFamily, editable, legacyVersionedFixture } from './documentFixtures'
-import { memoryStorage, sharedLock } from './storageHarness'
+import { serializeBackup } from '../src/lib/storage'
+import { documentAt, documentDraft, documentFamily, editable } from './documentFixtures'
 
 const issued = () => saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
 const reload = (state: ReturnType<typeof issued>) => parseBackup(serializeBackup(state))
@@ -116,56 +114,6 @@ test('P08: bestätigter Zahlungstag ist die einzige aktuelle Quelle; Nachpflege 
   assert.equal(state.payments.length, 1)
   assert.equal(status(state), 'paid')
   assert.equal(canonical(state.documentVersions), original)
-})
-
-test('P08: Schema 13→14 bewahrt Originale und Rohstatus; unbekannter historischer Zahlungstag bleibt unbekannt', async () => {
-  let paid = issued()
-  paid = changeInvoiceStatus(paid, paid.invoices[0].id, 'paid', documentAt, '2026-09-05')
-  const old = legacyVersionedFixture(paid, 13)
-  old.payments[0].legacyPaymentDay = old.payments[0].paidAt
-  old.payments[0].paidAt = null
-  old.payments[0].paymentDayStatus = 'unknown'
-  // The old raw calendar day is valid evidence, but never a confirmed bank day.
-  const raw = JSON.stringify(old),
-    preview = requireSuccess(inspectImport(raw))
-  assert.equal(preview.report?.fromSchema, 13)
-  assert.equal(preview.report?.toSchema, 15)
-  assert.equal(JSON.stringify(old), raw)
-  assert.deepEqual({ ...preview.state, schemaVersion: 13 }, old)
-  const state = preview.state
-  assert.equal(status(state), 'paid')
-  assert.equal(selectInvoice(state, state.invoices[0]).paidAt, undefined)
-  const before = structuredClone(state)
-  const changed = changeInvoiceStatus(state, state.invoices[0].id, 'paid', '2026-10-01T12:00:00.000Z', '2026-09-04')
-  assertOriginalsPreserved(before, changed)
-  assert.equal(changed.invoices[0].paidAt, old.invoices[0].paidAt)
-  assert.equal(selectInvoice(reload(changed), changed.invoices[0]).paidAt, '2026-09-04')
-  const released = changeInvoiceStatus(changed, changed.invoices[0].id, 'sent', documentAt)
-  assert.equal(released.invoices[0].status, 'paid', 'historischer Rohstatus bleibt Nachweis')
-  assert.equal(status(reload(released)), 'overdue')
-  assert.equal(selectInvoice(released, released.invoices[0]).paidAt, undefined)
-  const storage = memoryStorage()
-  storage.setItem(STORAGE_KEY, raw)
-  const session = new StorageSession({ storage, lock: sharedLock() })
-  assert.equal(session.initial.status, 'recovery')
-  assert.equal(storage.getItem(STORAGE_KEY), raw)
-  await session.restore(raw)
-  assert.equal(new StorageSession({ storage, lock: sharedLock() }).initial.status, 'ready')
-  assert.deepEqual(parseBackup(session.export()), state)
-  const invalid = structuredClone(old)
-  invalid.payments = []
-  assert.equal(inspectImport(JSON.stringify(invalid)).ok, false, 'Schema 13 wird vor Migration streng geprüft')
-  assert.equal(inspectImport(JSON.stringify({ ...old, schemaVersion: 16 })).ok, false)
-})
-
-test('P08: historisch manuelles Überfällig ist Nachweis; aktuelle Anzeige folgt der tatsächlichen Fälligkeit', () => {
-  const old = legacyVersionedFixture(issued(), 13)
-  old.invoices[0].status = 'overdue'
-  old.invoiceAdministration[0].events[0].status = 'overdue'
-  const state = parseBackup(JSON.stringify(old))
-  assert.equal(state.invoices[0].status, 'overdue')
-  assert.equal(status(state, undefined, '2026-09-15T12:00:00.000Z'), 'sent')
-  assert.equal(status(state), 'overdue')
 })
 
 test('P08: Teilzahlungen, Überzahlung, Korrekturzuordnung und unbekannte Tage werden ohne Statuscache projiziert', () => {

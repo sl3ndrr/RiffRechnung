@@ -5,6 +5,7 @@ import { dashboardStats } from '../src/lib/dashboardStats'
 import {
   dashboardBackupDue,
   dashboardGreeting,
+  dashboardMonthLabel,
   dashboardMonthlyAverage,
   dashboardNextDue,
   dashboardDeadlineProgress,
@@ -52,6 +53,11 @@ test('Dashboard: Monatsdurchschnitt rundet nur die Anzeige auf ganze Cent', () =
   assert.equal(dashboardMonthlyAverage(monthly(2026, 101), new Date('2026-01-01T09:00:00')), 101)
   assert.equal(dashboardMonthlyAverage(monthly(2026, 0), new Date('2026-12-31T09:00:00')), 0)
   assert.equal(dashboardMonthlyAverage(monthly(2026, 123456789), new Date('2026-12-31T09:00:00')), 10288066)
+})
+
+test('Der Kartenmonat verwendet den lokalen Monat und das lokale Jahr', () => {
+  assert.equal(dashboardMonthLabel(new Date(2026, 11, 31, 23, 59)), 'Dezember 2026')
+  assert.equal(dashboardMonthLabel(new Date(2027, 0, 1, 0, 1)), 'Januar 2027')
 })
 
 test('Dashboard: nächste Fälligkeit überspringt Überfällige, schließt heute ein und verändert keine Items', () => {

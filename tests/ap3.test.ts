@@ -1,4 +1,3 @@
-import { legacyVersionedFixture } from './documentFixtures'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
@@ -6,10 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { InvoicePrint } from '../src/components/InvoicePrint'
 import { saveGuardianState } from '../src/lib/commands'
 import { emptyState } from '../src/lib/defaults'
-import { inspectImport } from '../src/lib/importState'
 import { saveInvoiceDraft } from '../src/lib/invoiceActions'
 import { requireSuccess } from '../src/lib/result'
-import type { AppState, Guardian, InvoiceDraft } from '../src/types'
+import type { AppState, InvoiceDraft } from '../src/types'
 
 const at = '2026-09-25T12:00:00.000Z'
 function family(): AppState {
@@ -95,37 +93,6 @@ test('AP3: neuer Kontakt verlangt einen Namen ohne Leer- und Steuerzeichen; Rest
   assert.deepEqual(requireSuccess(saveGuardianState(newFamily, contact)).guardians[0], contact)
 })
 
-test('AP3: fünf mehrteilige Altnamen bleiben nach 7→9, Export und Import unverändert', () => {
-  const state = emptyState()
-  const names = ['Anna Maria von Weber', 'Familie Müller', 'Müller-Lüdenscheidt, Anna', 'Dr. Ali Yılmaz', 'Madonna']
-  state.guardians = names.map(
-    (name, i): Guardian => ({
-      id: `legacy-${i}`,
-      name,
-      email: '',
-      phone: '',
-      address: { street: '', postalCode: '', city: '' },
-      createdAt: at,
-      updatedAt: at,
-    }),
-  )
-  const legacy = legacyVersionedFixture(state, 7)
-  const before = JSON.stringify(legacy)
-  const preview = requireSuccess(inspectImport(before))
-  assert.equal(preview.report?.fromSchema, 7)
-  assert.equal(preview.report?.toSchema, 15)
-  assert.deepEqual(
-    preview.state.guardians.map(({ name }) => name),
-    names,
-  )
-  assert.deepEqual(
-    requireSuccess(inspectImport(JSON.stringify(preview.state))).state.guardians,
-    preview.state.guardians,
-  )
-  assert.equal(preview.rawData, before)
-  assert.equal(requireSuccess(inspectImport(JSON.stringify(preview.state))).report, null)
-})
-
 test('AP3: Entwurf ohne Anschrift druckt den gesicherten Namen ohne Adresslücke und ohne endgültige Nummer', () => {
   const state = saveInvoiceDraft(family(), draft(249.99), false, at)
   assert.equal(state.invoices[0].number, null)
@@ -138,15 +105,4 @@ test('AP3: Entwurf ohne Anschrift druckt den gesicherten Namen ohne Adresslücke
   state.guardians[0].address.street = 'Späterweg 7'
   state.settings.issuer.name = 'Späteres Studio'
   assert.equal(print(state), initial)
-})
-
-test('AP3: Altentwurf ohne damals gesicherte Druckdaten übernimmt keine heutigen Namen oder Kontodaten', () => {
-  const state = saveInvoiceDraft(family(), draft(30), false, at)
-  delete state.invoices[0].draftPrintSnapshot
-  state.guardians[0].name = 'Heutiger Kontakt'
-  state.settings.issuer.name = 'Heutiger Aussteller'
-  const output = print(state)
-  assert.match(output, /ENTWURF/)
-  assert.doesNotMatch(output, /Heutiger Kontakt|Heutiger Aussteller|Heutiger Rechtstext/)
-  assert.doesNotMatch(output, /<dt>Straße:<\/dt>|<dt>PLZ\/Ort:<\/dt>|<p class="invoice-senderline"><\/p>/)
 })

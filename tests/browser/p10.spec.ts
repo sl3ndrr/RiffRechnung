@@ -59,7 +59,7 @@ for (const width of [390, 1280]) {
       .getByRole('group', { name: 'Statusfilter' })
       .getByRole('button', { name: /^Alle / })
       .click()
-    const navigation = width === 390 ? page.locator('.mobile-bottom-nav') : page.locator('.sidebar')
+    const navigation = page.locator('.sidebar')
     await navigation.getByRole('button', { name: 'Personen', exact: true }).click()
     await expect(page.locator('.student-card h3')).toHaveText(['Anna', 'Zora'])
     await expect(page.getByRole('combobox', { name: 'Personenlisten sortieren' })).toHaveCount(0)

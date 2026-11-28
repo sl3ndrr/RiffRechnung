@@ -1,7 +1,4 @@
 import { selectInvoice } from '../src/lib/documents'
-import { legacyFixture } from './documentFixtures'
-import { validateLegacyV3Structure } from '../src/lib/legacyValidation'
-import { captureLegacyDocuments } from '../src/lib/importState'
 import { seedState, sharedLock } from './storageHarness'
 import { ValidationError } from '../src/lib/result'
 import test from 'node:test'
@@ -124,7 +121,7 @@ test('P06: ungeprüfte Zwei-/Drei-Familien-Aufteilungen umgehen den Zuordnungsü
       for (const finalize of [false, true]) {
         assert.throws(
           () => saveInvoiceDraft(state, { ...draft, recipientStrategy: 'separate' }, finalize),
-          /Getrennte Rechnungen|Historische getrennte Entwürfe/,
+          /gemeinsame Empfänger/,
         )
         assert.throws(() => saveInvoiceDraft(state, draft, finalize), /jedem ausgewählten Lernenden/)
       }
@@ -142,7 +139,7 @@ test('P06: ungeprüfte Zwei-/Drei-Familien-Aufteilungen umgehen den Zuordnungsü
       }
       assert.throws(
         () => changeInvoiceStatus({ ...state, invoices: [legacy] }, legacy.id, 'sent'),
-        /Getrennte Rechnungen|Historische getrennte Entwürfe/,
+        /gemeinsame Empfänger/,
       )
       assert.deepEqual(state, original)
       assert.equal(roundTrip(state).invoices.length, 0)
@@ -293,19 +290,10 @@ test('P01: verdeckte Empfängerabweichungen und Verlust ungesicherter historisch
     { ...changed.guardians[1].address, type: 'guardian', id: 'g1', name: 'Andere Familie', email: '' },
   ]
   assert.throws(() => assertOriginalsPreserved(finalized, changed), /Finalisierte Belege/)
-  const historicalSource = legacyFixture(finalized)
-  delete historicalSource.invoices[0].snapshot
-  const historical = parseBackup(JSON.stringify(captureLegacyDocuments(historicalSource)))
-  validateBackupState(historical)
-  assert.doesNotThrow(
-    () => validateBackupState({ ...historical, guardians: [], students: [] }),
-    'P04: gesicherte Version besitzt ihren eigenen historischen Referenzbereich',
-  )
-  assert.throws(
-    () => validateLegacyV3Structure({ ...historicalSource, guardians: [], students: [] }),
-    /unbekannte Person|unbekannte lernende Person/,
-    'Ungesicherte Alt-Referenzen bleiben geschützt',
-  )
+  const withoutPeople = parseBackup(serializeBackup({ ...finalized, guardians: [], students: [] }))
+  assert.deepEqual(withoutPeople.documentVersions, finalized.documentVersions)
+  const withoutOriginal = { ...withoutPeople, documentVersions: [] }
+  assert.throws(() => validateBackupState(withoutOriginal), /Belegversion/)
 })
 
 test('P01: reservierte Nummern bleiben nach abgewiesenem Austausch und Reload belegt', async () =>
@@ -375,7 +363,8 @@ test('P01: nur deutsche Konten für Änderungen und Finalisierung; fremde histor
     let historical = saveInvoiceDraft(state, draftFor(state), true, at)
     historical.settings.iban = 'GB29NWBK60161331926819'
     historical.invoices[0].snapshot!.iban = 'GB29NWBK60161331926819'
-    historical = roundTrip(parseBackup(JSON.stringify(captureLegacyDocuments(legacyFixture(historical)))))
+    historical.documentVersions[0].outputSnapshot = structuredClone(historical.invoices[0].snapshot!)
+    historical = roundTrip(historical)
     assert.throws(
       () => updateSettings(historical.settings, { ...historical.settings, accountHolder: 'Neuer Name' }),
       /nur deutsche/,

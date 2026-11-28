@@ -1,54 +1,42 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import type { AppState } from '../src/types'
-import { inspectImport } from '../src/lib/importState'
-import { serializeBackup, StorageSession } from '../src/lib/storage'
-import { assertOriginalsPreserved } from '../src/lib/safety'
 import { dashboardStats } from '../src/lib/dashboardStats'
+import { createCorrectionDraft } from '../src/lib/documents'
+import { inspectImport } from '../src/lib/importState'
+import { nextInvoiceAllocation } from '../src/lib/invoiceNumbering'
+import { requireSuccess } from '../src/lib/result'
+import { StorageSession, STORAGE_KEY } from '../src/lib/storage'
+import { BACKUP_SCHEMA_VERSION, STORAGE_VERSION } from '../src/lib/storageFormat'
+import { dashboardFixture, dashboardNow } from './dashboardFixtures'
 import { memoryStorage, sharedLock } from './storageHarness'
 
-// Frozen output of 1.1.3 at main 750ff71, before the AP8 version bump.
-// Synthetic demo: 2025-02-10, with paid originals, open originals and drafts.
-const raw = readFileSync('tests/fixtures/schema15-1.1.3.json', 'utf8')
-const original = (JSON.parse(raw) as { data: AppState }).data
+test('Eigenes Backup erhält Personen, Belege, Beträge, Nummern, Zahlungen und Einstellungen', async () => {
+  const stock = dashboardFixture()
+  const source = new StorageSession({ storage: memoryStorage(), lock: sharedLock() })
+  const original = createCorrectionDraft(stock, stock.invoices[0].id, 'Leistung berichtigen')
+  await source.change(() => original)
+  const raw = source.export()
+  const destination = memoryStorage()
+  const preview = requireSuccess(inspectImport(raw))
+  assert.equal(preview.state.schemaVersion, BACKUP_SCHEMA_VERSION)
+  assert.equal(preview.envelope?.storageVersion, STORAGE_VERSION)
+  assert.deepEqual(preview.state, original)
+  assert.equal(destination.length, 0)
 
-test('AP8: Backup aus 1.1.3 benötigt keine Migration und bewahrt den gesamten Datenbestand', () => {
-  const imported = inspectImport(raw)
-  assert.ok(imported.ok)
-  assert.equal(imported.value.report, null)
-  assert.equal(imported.value.state.schemaVersion, 15)
-  assert.deepEqual(imported.value.state, original)
-  const exported = JSON.parse(serializeBackup(imported.value.state))
-  assert.deepEqual(Object.keys(exported).sort(), ['app', 'data', 'exportedAt', 'schemaVersion'])
-  assert.equal(exported.app, 'riffrechnung')
-  assert.equal(exported.schemaVersion, 15)
-  assert.deepEqual(exported.data, original)
-  const reimported = inspectImport(JSON.stringify(exported))
-  assert.ok(reimported.ok)
-  assert.deepEqual(reimported.value.state, original)
-  assertOriginalsPreserved(original, reimported.value.state)
-})
+  const restoring = new StorageSession({ storage: destination, lock: sharedLock() })
+  await restoring.restore(raw)
+  const reloaded = new StorageSession({ storage: destination, lock: sharedLock() })
+  assert.deepEqual(reloaded.state, original)
+  assert.deepEqual(dashboardStats(reloaded.state, dashboardNow), dashboardStats(original, dashboardNow))
+  assert.deepEqual(
+    nextInvoiceAllocation(reloaded.state, '2026-10-01', ['s-a']),
+    nextInvoiceAllocation(original, '2026-10-01', ['s-a']),
+  )
 
-test('AP8: bestätigter Restore, Export und Reload erhalten Belege, Zahlungen und Dashboard', async () => {
-  const storage = memoryStorage(),
-    lock = sharedLock()
-  const session = new StorageSession({ storage, lock })
-  await session.restore(raw)
-  const backup = JSON.parse(session.export())
-  assert.equal(backup.storageVersion, 4)
-  assert.equal(backup.schemaVersion, 15)
-  assert.deepEqual(session.state.documentVersions, original.documentVersions)
-  assert.deepEqual(session.state.payments, original.payments)
-  assert.deepEqual(session.state.invoices, original.invoices)
-  assertOriginalsPreserved(original, session.state)
-  const reloaded = new StorageSession({ storage, lock })
-  assert.deepEqual(reloaded.state, session.state)
-  const now = new Date('2025-02-10T12:00:00.000Z')
-  assert.deepEqual(dashboardStats(reloaded.state, now), dashboardStats(original, now))
-  assert.ok(dashboardStats(reloaded.state, now).paid.allTimeCents > 0)
-  const imported = inspectImport(session.export())
-  assert.ok(imported.ok)
-  assert.equal(imported.value.report, null)
-  assert.deepEqual(imported.value.state, session.state)
+  const before = destination.getItem(STORAGE_KEY)
+  const tampered = JSON.parse(raw)
+  tampered.data.documentVersions[0].amounts.itemCents[0]++
+  await assert.rejects(restoring.restore(JSON.stringify(tampered)), /amounts/)
+  assert.equal(destination.getItem(STORAGE_KEY), before)
+  assert.deepEqual(restoring.state, original)
 })

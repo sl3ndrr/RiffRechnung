@@ -1,6 +1,7 @@
 import { paymentDay } from './calendar'
 import { formatInvoiceNumber } from './invoiceNumbering'
-import { captureLegacyDocuments } from './importState'
+import { captureDocument, snapshotFor } from './documents'
+import { BACKUP_SCHEMA_VERSION } from './storageFormat'
 import type { AppState, Guardian, Invoice, InvoiceItem, LessonType, Settings, Student } from '../types'
 
 export const defaultSettings: Settings = {
@@ -25,7 +26,7 @@ export const defaultSettings: Settings = {
 
 export function emptyState(): AppState {
   return {
-    schemaVersion: 15,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
     documentVersions: [],
     invoiceAdministration: [],
     payments: [],
@@ -300,12 +301,26 @@ export function createDemoState(referenceDate = new Date()): AppState {
   settings.bic = 'MUSTDEFFXXX'
   settings.bankName = 'Musterbank Köln'
 
-  const monthFormatter = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const demo: AppState = {
+    ...emptyState(),
+    guardians,
+    students,
+    settings,
+    nextStudentCodeIndex: students.length,
+    audit: [
+      {
+        id: 'event-demo-data-loaded',
+        at: now,
+        label: 'Vollständige Beispieldaten ab Januar 2025 angelegt',
+        entityType: 'system',
+      },
+    ],
+    updatedAt: now,
+  }
   const topics = {
     solo: ['Gitarrenunterricht', 'Akkordtechnik', 'Rhythmustraining', 'Fingerstyle', 'Songbegleitung'],
     duo: ['Duo-Unterricht', 'Rhythmus & Zusammenspiel', 'Ensemble-Spiel', 'Akkordwechsel', 'Songbegleitung'],
   }
-  const sequenceByScope = new Map<string, number>()
 
   const lessonItemsFor = (family: (typeof families)[number], year: number, month: number): InvoiceItem[] =>
     family.studentIds
@@ -336,7 +351,7 @@ export function createDemoState(referenceDate = new Date()): AppState {
     year: number,
     month: number,
     status: 'paid' | 'sent' | 'draft',
-  ): Invoice => {
+  ): void => {
     const isCurrentMonth = year === currentYear && month === currentMonth
     const invoiceDay = isCurrentMonth ? currentDay : new Date(Date.UTC(year, month + 1, 0, 12)).getUTCDate()
     const invoiceDateValue = new Date(Date.UTC(year, month, invoiceDay, 12))
@@ -349,23 +364,23 @@ export function createDemoState(referenceDate = new Date()): AppState {
       .map((studentId) => studentSeeds.find((student) => student.id === studentId)?.billingCode ?? '')
       .join('+')
     const counterKey = `${year}:${studentCode}`
-    const sequence = finalized ? (sequenceByScope.get(counterKey) ?? 0) + 1 : null
-    if (sequence) sequenceByScope.set(counterKey, sequence)
-    const number = sequence ? formatInvoiceNumber(sequence, year, studentCode) : null
+    const sequence = finalized ? (demo.counters[counterKey] ?? 1) : null
+    if (sequence !== null) demo.counters[counterKey] = sequence + 1
+    const number = sequence === null ? null : formatInvoiceNumber(sequence, year, studentCode)
     const createdAt = new Date(Date.UTC(year, month, invoiceDay, 8)).toISOString()
     const sentAt = new Date(Date.UTC(year, month, invoiceDay, 10)).toISOString()
     const paidAt = paidAtValue.toISOString()
     const updatedAt = status === 'paid' ? paidAt : isCurrentMonth ? now : sentAt
 
-    return {
+    const invoice: Invoice = {
       id: `invoice-demo-${year}-${String(month + 1).padStart(2, '0')}-${family.id}`,
       number,
       sequence,
-      year,
+      stateModel: 'derived-v1',
+      calculation: 'decimal-v1',
       invoiceDate: isoDate(invoiceDateValue),
       dueDate: isoDate(dueDateValue),
-      period: monthFormatter.format(new Date(Date.UTC(year, month, 1, 12))),
-      status,
+      status: finalized ? 'sent' : 'draft',
       recipients: family.guardianIds.map((id) => ({ type: 'guardian', id })),
       studentIds: family.studentIds,
       recipientStrategy: 'joint',
@@ -374,83 +389,48 @@ export function createDemoState(referenceDate = new Date()): AppState {
         status === 'draft'
           ? 'Entwurf: Termine und Zuordnung sind vorbereitet und können vor der Finalisierung angepasst werden.'
           : '',
-      ...(finalized
-        ? {
-            snapshot: {
-              issuer: structuredClone(settings.issuer),
-              recipients: family.guardianIds.flatMap((guardianId) => {
-                const guardian = guardians.find((item) => item.id === guardianId)
-                return guardian
-                  ? [
-                      {
-                        type: 'guardian' as const,
-                        id: guardian.id,
-                        name: guardian.name,
-                        email: guardian.email,
-                        ...guardian.address,
-                      },
-                    ]
-                  : []
-              }),
-              students: family.studentIds.flatMap((studentId) => {
-                const student = students.find((item) => item.id === studentId)
-                return student ? [{ id: student.id, name: student.name }] : []
-              }),
-              accountHolder: settings.accountHolder,
-              iban: settings.iban,
-              bic: settings.bic,
-              bankName: settings.bankName,
-            },
-            sentAt,
-          }
-        : {}),
-      ...(status === 'paid' ? { paidAt } : {}),
       createdAt,
       updatedAt,
     }
+    if (finalized) {
+      invoice.snapshot = snapshotFor(demo, invoice)
+      invoice.sentAt = sentAt
+      const version = captureDocument(demo, invoice, `version-${invoice.id}`)
+      invoice.versionId = version.id
+      demo.documentVersions.push(version)
+      demo.invoiceAdministration.push({
+        versionId: version.id,
+        archived: false,
+        events: [{ at: sentAt, status: 'sent', kind: 'status', reason: 'Beleg finalisiert.' }],
+        resolutions: [],
+      })
+      if (status === 'paid') {
+        demo.payments.push({
+          id: `payment-${invoice.id}`,
+          sourceVersionId: version.id,
+          amountCents: version.amounts.totalCents,
+          paidAt: paymentDay(paidAt),
+          paymentDayStatus: 'confirmed',
+          recordedAt: paidAt,
+          provenance: 'recorded',
+          allocations: [{ versionId: version.id, at: paidAt, reason: 'Vollzahlung erfasst.' }],
+        })
+      }
+    } else invoice.draftPrintSnapshot = snapshotFor(demo, invoice)
+    demo.invoices.push(invoice)
   }
 
-  const invoices: Invoice[] = []
   let historyYear = 2025
   let historyMonth = 0
   while (historyYear < currentYear || (historyYear === currentYear && historyMonth < currentMonth)) {
-    families.forEach((family) => invoices.push(createInvoice(family, historyYear, historyMonth, 'paid')))
+    families.forEach((family) => createInvoice(family, historyYear, historyMonth, 'paid'))
     historyMonth += 1
     if (historyMonth === 12) {
       historyYear += 1
       historyMonth = 0
     }
   }
-  families.forEach((family, index) =>
-    invoices.push(createInvoice(family, currentYear, currentMonth, index < 2 ? 'sent' : 'draft')),
-  )
+  families.forEach((family, index) => createInvoice(family, currentYear, currentMonth, index < 2 ? 'sent' : 'draft'))
 
-  const demo = captureLegacyDocuments({
-    schemaVersion: 3,
-    guardians,
-    students,
-    invoices,
-    voidedInvoiceNumbers: [],
-    settings: { ...settings, numberPattern: '{YYYY}-{K}-{NNNN}', resetNumberAnnually: true },
-    counters: Object.fromEntries([...sequenceByScope].map(([key, sequence]) => [key, sequence + 1])),
-    nextStudentCodeIndex: students.length,
-    audit: [
-      {
-        id: 'event-demo-data-loaded',
-        at: now,
-        label: 'Vollständige Beispieldaten ab Januar 2025 angelegt',
-        entityType: 'system',
-      },
-    ],
-    updatedAt: now,
-  })
-  // Demo data is generated here with intentional, synthetic payment days. It
-  // is not historical input, so those days are safe to mark as confirmed.
-  demo.payments = demo.payments.map((payment) => {
-    const { legacyPaymentDay, ...rest } = payment
-    return legacyPaymentDay
-      ? { ...rest, paidAt: paymentDay(legacyPaymentDay), paymentDayStatus: 'confirmed' as const }
-      : payment
-  })
   return demo
 }

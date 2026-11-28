@@ -7,10 +7,8 @@ import {
   StorageConflict,
   recordBackupExport,
   STORAGE_KEY,
-  LEGACY_STORAGE_KEY,
   type StorageRecoveryState,
 } from '../lib/storage'
-import { assertOriginalsPreserved } from '../lib/safety'
 import { downloadText } from '../lib/downloads'
 import { uid } from '../lib/identities'
 
@@ -48,7 +46,6 @@ export function useLocalWorkspace(
       try {
         const committed = await session.change((current) => {
           const next = producer(current)
-          assertOriginalsPreserved(current, next)
           const at = new Date().toISOString()
           const eventId = typeof activityId === 'function' ? activityId() : activityId
           // Undo commands carry their replay token in the audit event. Confirm
@@ -81,7 +78,7 @@ export function useLocalWorkspace(
   useEffect(() => {
     if (mode === 'demo') return
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== STORAGE_KEY && event.key !== LEGACY_STORAGE_KEY && event.key !== null) return
+      if (event.key !== STORAGE_KEY && event.key !== null) return
       try {
         session.checkCurrent()
       } catch {
@@ -101,6 +98,8 @@ export function useLocalWorkspace(
   }, [mode, session])
 
   const restore = async (rawData: string): Promise<boolean> => {
+    if (pendingWrites.current) return false
+    pendingWrites.current++
     setSaveStateLabel('saving')
     try {
       const restored = await session.restore(rawData)
@@ -111,16 +110,16 @@ export function useLocalWorkspace(
       setSaveStateLabel('saved')
       setSavedAt(new Date())
       setExternalChangeDetected(false)
-      toast(
-        `Wiederherstellung lokal gespeichert, Revision ${session.revision?.revision ?? 'Demo'}. Der vorherige Stand und die Eingangsdaten bleiben bereinigt gesichert.`,
-        'success',
-      )
+      toast(`Wiederherstellung lokal gespeichert, Revision ${session.revision?.revision ?? 'Demo'}.`, 'success')
       return true
     } catch (error) {
       setSaveStateLabel('error')
+      if (error instanceof StorageConflict) setExternalChangeDetected(true)
       setLocalSaveError(error instanceof Error ? error.message : 'Wiederherstellung fehlgeschlagen.')
       toast(error instanceof Error ? error.message : 'Wiederherstellung fehlgeschlagen.', 'error')
       return false
+    } finally {
+      pendingWrites.current--
     }
   }
 

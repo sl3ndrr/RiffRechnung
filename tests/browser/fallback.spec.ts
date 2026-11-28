@@ -1,3 +1,4 @@
+import { testOrigin } from './testOrigin'
 import { confirmBackupImport } from './navigation'
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
@@ -43,7 +44,7 @@ test('P03 Fallback: zwei unabhängige Duo-Rechnungen als JSON exportieren, impor
   await page.getByRole('button', { name: 'JSON exportieren', exact: true }).click()
   const buffer = await readFile((await (await downloading).path())!)
   expect(parseBackup(buffer.toString())).toEqual(state)
-  const destination = await browser.newContext({ baseURL: 'http://127.0.0.1:4173' })
+  const destination = await browser.newContext({ baseURL: testOrigin })
   try {
     const imported = await destination.newPage()
     await imported.goto('/')
@@ -113,7 +114,7 @@ test('AP1 Fallback: gemeinsame Rechnung an zwei Personen als JSON exportieren, i
   await expect(page.getByText('Backup-Datei wird heruntergeladen. Bitte im Download-Ordner prüfen.')).toBeVisible()
   const buffer = await readFile((await (await downloading).path())!)
   expect(parseBackup(buffer.toString())).toEqual(result)
-  const destination = await browser.newContext({ baseURL: 'http://127.0.0.1:4173' })
+  const destination = await browser.newContext({ baseURL: testOrigin })
   try {
     const imported = await destination.newPage()
     await imported.goto('/')

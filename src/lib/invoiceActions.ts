@@ -74,7 +74,6 @@ function finalizeInvoice(
     state,
     finalized,
     freshId('version', new Set(state.documentVersions.map((entry) => entry.id)), createId),
-    false,
   )
   finalized.versionId = version.id
   return {
@@ -240,15 +239,13 @@ export function changeInvoiceStatus(
           version.originalId,
       )
       const confirmedPaymentDay = requiredPaymentDay(paymentDay)
+      const remaining = version.amounts.totalCents - allocatedCents(state, versionId)
+      const needsAllocation = related.some((payment) => payment.allocations.at(-1)?.versionId !== versionId)
       const reusable = related.filter(
         (payment) =>
           payment.allocations.at(-1)?.versionId === null && payment.amountCents === version.amounts.totalCents,
       )
-      if (
-        related.length &&
-        allocatedCents(state, versionId) < version.amounts.totalCents &&
-        (related.length !== 1 || reusable.length !== 1)
-      )
+      if (needsAllocation && (related.length !== 1 || reusable.length !== 1))
         throw new Error(
           'Es gibt bereits Zahlungen zu diesem Vorgang. Bitte diese ausdrücklich zuordnen und eine Betragsdifferenz prüfen; es wird keine Zahlung kopiert.',
         )
@@ -271,20 +268,24 @@ export function changeInvoiceStatus(
               }
             : payment,
         )
-      } else if (!related.length)
+      } else {
+        const reason = related.length
+          ? 'Restzahlung ausdrücklich erfasst.'
+          : 'Vollzahlung ausdrücklich mit tatsächlichem Zahlungstag erfasst.'
         payments = [
           ...payments,
           {
             id: freshId('payment', new Set(payments.map((entry) => entry.id)), uid),
             sourceVersionId: versionId,
-            amountCents: version.amounts.totalCents,
+            amountCents: remaining,
             paidAt: confirmedPaymentDay,
             paymentDayStatus: 'confirmed',
             recordedAt: at,
             provenance: 'recorded',
-            allocations: [{ versionId, at, reason: 'Vollzahlung ausdrücklich mit tatsächlichem Zahlungstag erfasst.' }],
+            allocations: [{ versionId, at, reason }],
           },
         ]
+      }
     } else if (currentStatus === 'paid') {
       payments = payments.map((payment) =>
         payment.allocations.at(-1)?.versionId === versionId

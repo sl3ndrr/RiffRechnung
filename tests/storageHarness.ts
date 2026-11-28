@@ -1,6 +1,7 @@
+import { STORAGE_VERSION } from '../src/lib/storageFormat'
 import type { AppState } from '../src/types'
 import type { StorageEnvelope } from '../src/lib/envelope'
-import { LEGACY_GUARD_KEY, LEGACY_STORAGE_KEY, STORAGE_KEY, type WriteLock } from '../src/lib/storage'
+import { STORAGE_KEY, type WriteLock } from '../src/lib/storage'
 import { validateBackupState } from '../src/lib/validation'
 
 export function memoryStorage(): Storage & { entries: Map<string, string>; fail: string | null } {
@@ -44,7 +45,7 @@ export function seedState(state: AppState, storage: Storage = localStorage): Sto
   validateBackupState(state)
   const envelope: StorageEnvelope = {
     app: 'riffrechnung',
-    storageVersion: 4,
+    storageVersion: STORAGE_VERSION,
     schemaVersion: state.schemaVersion,
     datasetId: crypto.randomUUID(),
     commitId: crypto.randomUUID(),
@@ -56,6 +57,5 @@ export function seedState(state: AppState, storage: Storage = localStorage): Sto
     data: structuredClone(state),
   }
   storage.setItem(STORAGE_KEY, JSON.stringify(envelope))
-  storage.setItem(LEGACY_GUARD_KEY, JSON.stringify(storage.getItem(LEGACY_STORAGE_KEY)))
   return envelope
 }

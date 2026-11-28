@@ -19,7 +19,12 @@ export interface DashboardOpenItem {
 }
 
 export interface DashboardStats {
-  paid: { yearCents: number; allTimeCents: number; withoutConfirmedDay: { count: number; cents: number } }
+  paid: {
+    currentMonth: { count: number; cents: number }
+    yearCents: number
+    allTimeCents: number
+    withoutConfirmedDay: { count: number; cents: number }
+  }
   open: { count: number; totalCents: number; overdueCount: number; overdueCents: number; items: DashboardOpenItem[] }
   /** count and totalCents include calculable drafts; totalCount includes all drafts. */
   drafts: { count: number; totalCount: number; totalCents: number; uncalculableCount: number }
@@ -31,8 +36,10 @@ export interface DashboardStats {
 export function dashboardStats(state: AppState, now: Date, year = now.getFullYear()): DashboardStats {
   calendarDate(year, 1, 1)
   const today = localToday(now)
-  const years = new Set([calendarParts(today)[0]])
+  const [currentYear, currentMonthNumber] = calendarParts(today)
+  const years = new Set([currentYear])
   const months = Array.from({ length: 12 }, (_, index) => ({ month: index + 1, cents: 0, paymentCount: 0 }))
+  const currentMonth = { count: 0, cents: 0 }
   const withoutConfirmedDay = { count: 0, cents: 0 }
   // A payment is cash received once, even if unallocated or attached to an
   // archived/replaced version. Allocation changes do not duplicate or undo it.
@@ -46,6 +53,10 @@ export function dashboardStats(state: AppState, now: Date, year = now.getFullYea
     }
     const [paymentYear, month] = calendarParts(payment.paidAt)
     years.add(paymentYear)
+    if (paymentYear === currentYear && month === currentMonthNumber) {
+      currentMonth.count++
+      currentMonth.cents = sumCents([currentMonth.cents, payment.amountCents])
+    }
     if (paymentYear === year) {
       months[month - 1].cents = sumCents([months[month - 1].cents, payment.amountCents])
       months[month - 1].paymentCount++
@@ -89,6 +100,7 @@ export function dashboardStats(state: AppState, now: Date, year = now.getFullYea
   const calculableDrafts = draftAmounts.filter((amount): amount is number => amount !== null)
   return {
     paid: {
+      currentMonth,
       yearCents: sumCents(months.map((month) => month.cents)),
       allTimeCents: sumCents(state.payments.map((payment) => payment.amountCents)),
       withoutConfirmedDay,

@@ -47,6 +47,15 @@ export function shiftCalendarMonths(value: string, months: number): string {
     targetMonth = (index % 12) + 1
   return calendarDate(targetYear, targetMonth, Math.min(day, daysInMonth(targetYear, targetMonth)))
 }
+export function calendarWeekday(value: string): number {
+  return (calendarDaysBetween('0001-01-01', value) + 1) % 7
+}
+
+const weekdays = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag']
+
+export function calendarWeekdayLabel(value: string): string {
+  return weekdays[calendarWeekday(value)]
+}
 export function addCalendarDays(value: string, days: number): string {
   const [year, month, day] = calendarParts(value)
   if (!Number.isSafeInteger(days) || Math.abs(days) > 3_652_058)

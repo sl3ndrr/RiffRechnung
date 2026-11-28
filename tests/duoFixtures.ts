@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs'
 import type { AppState } from '../src/types'
-import type { LegacyState } from '../src/lib/importState'
 import { documentAt, documentDraft, documentFamily } from './documentFixtures'
 import { saveInvoiceDraft, changeInvoiceStatus } from '../src/lib/invoiceActions'
 import { studentCodeIndex } from '../src/lib/invoiceNumbering'
@@ -79,24 +77,4 @@ export function duoIssued(): AppState {
   let state = duoDrafts()
   for (const invoice of state.invoices) state = changeInvoiceStatus(state, invoice.id, 'sent', documentAt)
   return state
-}
-/** Frozen output of the unchanged P02 group commands, never rebuilt by new code. */
-const legacy = JSON.parse(readFileSync('tests/fixtures/duo-schema9.json', 'utf8')) as {
-  sourceCommit: string
-  drafts: Omit<AppState, 'invoices'> & { invoices: LegacyState['invoices'] }
-  issued: Omit<AppState, 'invoices'> & { invoices: LegacyState['invoices'] }
-}
-export const legacyDuoSource = legacy.sourceCommit
-export function legacyDuoState(schemaVersion: 8 | 9 = 9, issued = false) {
-  const state = structuredClone(issued ? legacy.issued : legacy.drafts)
-  return {
-    ...state,
-    schemaVersion,
-    duoGroups: Reflect.get(state, 'duoGroups') as {
-      id: string
-      targets: { invoiceId: string; itemId: string }[]
-      lesson: typeof duoLesson
-      totalCents: number
-    }[],
-  }
 }
