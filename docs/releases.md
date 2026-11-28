@@ -2,6 +2,14 @@
 
 Die App-Version wird ausschließlich in `package.json` festgelegt; `src/version.ts` übernimmt sie für die Anzeige. Datumsangaben unten bezeichnen die Integration auf `main`, keine Veröffentlichung als GitHub-Release. Ein Eintrag ohne Datum behauptet noch keine Integration. Frühere UI-/Releasebezeichnungen gehören zu einer getrennten historischen Reihe und werden nicht rückwirkend umnummeriert.
 
+## 2.0.0
+
+- Die neue Speicher-Generation startet leer. Ältere lokale Daten bleiben unter ihren bisherigen Schlüsseln erhalten. Stammdaten werden von Hand eingerichtet. Die Wiederherstellung akzeptiert Sicherungen dieser Generation (Speicherumschlag 5, Datenschema 16) nach Vorschau und Bestätigung. Historische Import-, Migrations- und Archivpfade entfallen.
+- „Für nächsten Zeitraum“ übernimmt Unterricht nach Wochentag und Position im Leistungsmonat. Fehlende Termine müssen vor dem Speichern geklärt werden. Änderungen im Editor bleiben bei einem weiteren Monatswechsel geschützt.
+- Liste und Belegdetails stehen auf dem Desktop nebeneinander. Zahlung mit bestätigtem Banktag, Folgezeitraum und helle A4-Ausgabe sind direkt am Beleg erreichbar. Finale Belege, Nummernreservierungen und Zahlungszuordnungen bleiben geschützt.
+- Das Dashboard verlinkt offene und überfällige Restforderungen. Es zeigt die bestätigten Zahlungseingänge des laufenden Monats unabhängig vom Diagrammjahr und zählt aktive Lernende einschließlich Erwachsener.
+- Die CI prüft die gebaute App von der Person bis zur A4-Rechnung, den Folgeentwurf nach Reload und die Nummernfolge nach Wiederherstellung in einem frischen Browserprofil.
+
 ## 1.2.2
 
 - Backups lassen sich nach der Dateiauswahl in einem Dialog prüfen und wiederherstellen; technische Details bleiben bei Bedarf erreichbar. Exportdateien tragen Datum und Uhrzeit.
