@@ -5,7 +5,11 @@ import { navigateToInvoices } from './navigation'
 
 test.use({ reducedMotion: 'no-preference', colorScheme: 'light' })
 
-type MotionWindow = Window & { motionEvents: string[] }
+type MotionWindow = Window & {
+  motionEvents: string[]
+  dialogMotion?: Array<{ name: string; duration: string }>
+  toastReflows?: Array<{ id: string; duration: number | undefined; frames: string[] }>
+}
 
 async function seed(page: Page, reduced = false) {
   const state = undoFixture()
@@ -49,6 +53,25 @@ test('3.AP6: Dialog und Bestätigung animieren, behalten Fokusfalle und geben Fo
   await navigateToInvoices(page)
   const trigger = page.getByRole('button', { name: 'Neue Rechnung', exact: true })
   await trigger.focus()
+  await page.evaluate(() => {
+    const motion = window as unknown as MotionWindow
+    motion.dialogMotion = []
+    let observed: string | undefined
+    const observer = new MutationObserver(() => {
+      const layer = document.querySelector<HTMLElement>('.modal-layer')
+      if (!layer || layer.dataset.motion === observed) return
+      observed = layer.dataset.motion
+      const style = getComputedStyle(layer)
+      motion.dialogMotion!.push({ name: style.animationName, duration: style.animationDuration })
+      if (observed === 'exit') observer.disconnect()
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-motion'],
+    })
+  })
   await trigger.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Neue Rechnung', exact: true })
   await expect(dialog).toHaveCount(1)
@@ -60,9 +83,10 @@ test('3.AP6: Dialog und Bestätigung animieren, behalten Fokusfalle und geben Fo
   await page.keyboard.press('Escape')
   await expectReleased(page)
   await expect(trigger).toBeFocused()
-  expect(await page.evaluate(() => (window as unknown as MotionWindow).motionEvents)).toEqual(
-    expect.arrayContaining(['motion-fade-in', 'motion-fade-out']),
-  )
+  expect(await page.evaluate(() => (window as unknown as MotionWindow).dialogMotion)).toEqual([
+    { name: 'motion-fade-in', duration: '0.22s' },
+    { name: 'motion-fade-out', duration: '0.22s' },
+  ])
 
   await page.locator('.sidebar').getByRole('button', { name: 'Einstellungen', exact: true }).click()
   const issuer = page.getByLabel('Name / Geschäftsbezeichnung', { exact: true })
@@ -151,6 +175,77 @@ test('Navigation kennzeichnet die aktive Seite und behält sichtbaren Tastaturfo
   await expect(page.getByRole('heading', { name: 'Rechnungen', exact: true })).toBeVisible()
 })
 
+test('Toast-Reflow animiert nur die überlebenden Slots und hält ihre Meldungen fest', async ({ page }) => {
+  await seed(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Einstellungen', exact: true }).click()
+  const exportBackup = page.getByRole('button', { name: 'JSON exportieren', exact: true })
+  for (let i = 0; i < 3; i++) await exportBackup.click()
+  const slots = page.locator('.toast-slot')
+  await expect(slots).toHaveCount(3)
+  const ids = await slots.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.toastId))
+  await page.evaluate(() => {
+    const motion = window as unknown as MotionWindow
+    motion.toastReflows = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args: Parameters<Element['animate']>) {
+      const animation = animate.apply(this, args)
+      if (this instanceof HTMLElement && this.dataset.toastId && animation.effect instanceof KeyframeEffect) {
+        const duration = animation.effect.getTiming().duration
+        motion.toastReflows!.push({
+          id: this.dataset.toastId,
+          duration: typeof duration === 'number' ? duration : undefined,
+          frames: animation.effect.getKeyframes().map(({ transform }) => String(transform)),
+        })
+      }
+      return animation
+    }
+  })
+  await slots
+    .last()
+    .getByRole('button', { name: 'Meldung schließen' })
+    .evaluate((button) => (button as HTMLButtonElement).click())
+  await expect(slots).toHaveCount(2)
+  expect(await slots.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.toastId))).toEqual(
+    ids.slice(0, 2),
+  )
+  const reflows = () => page.evaluate(() => (window as unknown as MotionWindow).toastReflows!)
+  await expect.poll(async () => (await reflows()).map(({ id }) => id)).toEqual(ids.slice(0, 2))
+  for (const { duration, frames } of await reflows()) {
+    expect(duration).toBe(140)
+    expect(frames[0]).toMatch(/^translateY\(-?[\d.]+px\)$/)
+    expect(frames[1]).toMatch(/^translateY\(0(px)?\)$/)
+  }
+  await expect.poll(() => slots.first().evaluate((slot) => slot.getAnimations().length)).toBe(0)
+})
+
+test('Fremde Exit-Ereignisse schließen das Modal nicht und dynamisches Reduce gibt es sofort frei', async ({
+  page,
+}) => {
+  for (const source of ['system', 'saved']) {
+    await seed(page)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await navigateToInvoices(page)
+    const trigger = page.getByRole('button', { name: 'Neue Rechnung', exact: true })
+    await trigger.click()
+    const layer = page.locator('.modal-layer')
+    const retained = await layer.evaluate(async (node) => {
+      node.querySelector<HTMLButtonElement>('button[aria-label="Dialog schließen"]')!.click()
+      await new Promise(requestAnimationFrame)
+      const event = { bubbles: true, animationName: 'motion-fade-out' }
+      node.querySelector('.modal')!.dispatchEvent(new AnimationEvent('animationend', event))
+      node.dispatchEvent(new AnimationEvent('animationend', { ...event, pseudoElement: '::before' }))
+      node.dispatchEvent(new AnimationEvent('animationend', { ...event, animationName: 'motion-panel-out' }))
+      await Promise.resolve()
+      return node.isConnected && (node as HTMLElement).dataset.motion === 'exit'
+    })
+    expect(retained).toBe(true)
+    if (source === 'system') await page.emulateMedia({ reducedMotion: 'reduce' })
+    else await page.evaluate(() => document.documentElement.classList.add('reduce-motion'))
+    await expectReleased(page)
+    await expect(trigger).toBeFocused()
+  }
+})
+
 test('Kompaktes Fenster verwendet dieselbe tastaturbedienbare Hauptnavigation', async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 810 })
   await seed(page)
@@ -231,6 +326,11 @@ test('3.AP6: Druck und print-root bleiben ohne Motion und ohne transparenten Sta
     const sample = document.createElement('div')
     sample.className = 'motion-fade print-motion-sample'
     sample.style.setProperty('--stagger-index', '5')
+    const style = document.createElement('style')
+    style.textContent = `.print-motion-sample, .print-motion-sample::after {
+      content: ''; transform: scale(.5); translate: 8px; rotate: 4deg; scale: .8; opacity: 0; clip-path: inset(10%);
+    }`
+    document.head.append(style)
     document.querySelector('.print-root')!.append(sample)
   })
   for (const selector of ['.invoice-paper', '.invoice-paper h1', '.print-motion-sample']) {
@@ -239,6 +339,14 @@ test('3.AP6: Druck und print-root bleiben ohne Motion und ohne transparenten Sta
     expect(values.transitions).toEqual([0])
     await expect(page.locator(selector).first()).toHaveCSS('opacity', '1')
   }
+  const transforms = await page.locator('.print-motion-sample').evaluate((node) =>
+    [null, '::before', '::after'].map((pseudo) => {
+      const { transform, translate, rotate, scale } = getComputedStyle(node, pseudo)
+      return [transform, translate, rotate, scale]
+    }),
+  )
+  expect(transforms).toEqual(Array.from({ length: 3 }, () => Array(4).fill('none')))
+  await expect(page.locator('.print-motion-sample')).toHaveCSS('clip-path', 'none')
   await page.emulateMedia({ media: 'print' })
   const styles = await page.locator('body *').evaluateAll((nodes) =>
     nodes.flatMap((node) =>

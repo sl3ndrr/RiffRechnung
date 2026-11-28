@@ -102,6 +102,7 @@ export function InvoiceItemRow({
             <input
               aria-labelledby={`quantity-label-${item.id}`}
               aria-describedby={`quantity-hint-${item.id}`}
+              className="numeric"
               type="text"
               inputMode="decimal"
               aria-invalid={itemNumberInput(numberInput?.quantity ?? String(item.quantity), 'quantity') === null}

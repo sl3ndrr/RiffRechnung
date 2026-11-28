@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import QRCode from 'qrcode'
 import type { Guardian, Invoice, InvoiceItem, Settings, Student } from '../types'
 import {
@@ -67,6 +67,7 @@ export function InvoicePrint({
   onPrintError,
   qrEncoder,
 }: InvoicePrintProps) {
+  const watermarkPath = useId()
   const [qrCode, setQrCode] = useState<GeneratedQrCode | null>(null)
   const totalCents = invoice ? invoiceTotalCents(invoice) : 0
   const groups = useMemo(() => (invoice ? invoicePrintGroups(invoice) : null), [invoice])
@@ -202,9 +203,21 @@ export function InvoicePrint({
     >
       <style data-invoice-page-style>{pageStyle}</style>
       {invoice.status === 'draft' && (
-        <div className="invoice-draft-watermark" aria-hidden="true">
-          ENTWURF
-        </div>
+        <svg className="invoice-draft-watermark" viewBox="-190 0 380 84" aria-hidden="true">
+          <defs>
+            <path id={watermarkPath} d="M -133.627 132.721 L 173.570 -30.619" />
+          </defs>
+          <polygon
+            points="-185.871,96.137 149.098,-81.969 185.871,-12.809 -149.098,165.297"
+            fill="none"
+            stroke="black"
+            strokeOpacity=".09"
+            strokeWidth="4.4"
+          />
+          <text fill="black" fillOpacity=".09">
+            <textPath href={`#${watermarkPath}`}>ENTWURF</textPath>
+          </text>
+        </svg>
       )}
       <div className="invoice-paper__body">
         <header className="invoice-letterhead">

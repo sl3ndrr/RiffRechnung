@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, Copy, Edit3, Printer, Send, Trash2 } from 'lucide-react'
 import { DocumentHistory, InvoiceCorrection, type DocumentHistoryActions } from '../components/DocumentHistory'
 import { StatusChip } from '../components/StatusChip'
@@ -76,13 +76,14 @@ export function InvoiceDetail({
     : assigned.length
       ? 'Restzahlung erfassen'
       : 'Vollzahlung erfassen'
-  const [paymentDay, setPaymentDay] = useState('')
+  const confirmedDay = payment?.paymentDayStatus === 'confirmed' ? (payment.paidAt ?? '') : ''
+  const [paymentDay, setPaymentDay] = useState(confirmedDay)
 
   useEffect(() => {
-    setPaymentDay(payment?.paymentDayStatus === 'confirmed' ? (payment.paidAt ?? '') : '')
-  }, [invoice.id, payment?.id, payment?.paidAt, payment?.paymentDayStatus])
+    setPaymentDay(confirmedDay)
+  }, [confirmedDay, payment?.id])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (visible) closeButtonRef.current?.focus({ preventScroll: true })
   }, [invoice.id, visible])
 
@@ -90,7 +91,7 @@ export function InvoiceDetail({
     <aside className="surface invoice-detail" aria-label={`Details zu ${invoice.number ?? 'Entwurf'}`}>
       <header className="invoice-detail__header">
         <div>
-          <h2>{invoice.number ?? 'Entwurf'}</h2>
+          <h2 className="numeric">{invoice.number ?? 'Entwurf'}</h2>
           <p>{guardianName(invoice, state.guardians, state.students)}</p>
         </div>
         <button
@@ -104,7 +105,7 @@ export function InvoiceDetail({
         </button>
       </header>
       <div className="invoice-detail__amount">
-        <strong>{euro.format(invoiceTotal(invoice))}</strong>
+        <strong className="numeric">{euro.format(invoiceTotal(invoice))}</strong>
         <StatusChip status={status}>{statusLabel[status]}</StatusChip>
       </div>
       <div className="detail-actions">
@@ -189,7 +190,7 @@ export function InvoiceDetail({
             </div>
           )}
           {canCapture && assigned.length > 0 && (
-            <p className="field-hint">Offener Restbetrag {euro.format(outstanding / 100)}</p>
+            <p className="field-hint numeric">Offener Restbetrag {euro.format(outstanding / 100)}</p>
           )}
           {status === 'paid' && !payment && assigned.length > 0 && (
             <p className="field-hint">Zahlungseingänge stehen unter „Details“.</p>
@@ -269,7 +270,7 @@ export function InvoiceDetail({
                   {formatDate(item.serviceDate)} · {item.quantity.toLocaleString('de-DE')} {item.unit}
                 </small>
               </span>
-              <strong>{euro.format(outputItemTotal(invoice, item))}</strong>
+              <strong className="numeric">{euro.format(outputItemTotal(invoice, item))}</strong>
             </div>
           ))}
         </section>

@@ -139,6 +139,6 @@ test('Nur Entwurfsdrucke tragen ein Wasserzeichen', () => {
     createElement(InvoicePrint, { ...props, invoice: invoice({ number: null, sequence: null, status: 'draft' }) }),
   )
   const finalMarkup = renderToStaticMarkup(createElement(InvoicePrint, { ...props, invoice: invoice() }))
-  assert.match(draftMarkup, /class="invoice-draft-watermark"[^>]*>ENTWURF</)
-  assert.doesNotMatch(finalMarkup, /invoice-draft-watermark/)
+  assert.match(draftMarkup, /<svg class="invoice-draft-watermark"[^>]*>.*<textPath href="#[^"]+">ENTWURF<\/textPath>/)
+  assert.doesNotMatch(finalMarkup, /invoice-draft-watermark|ENTWURF/)
 })

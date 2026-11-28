@@ -267,6 +267,17 @@ for (const width of [320, 390, 768, 1024, 1181, 1280, 1440, 1920])
         .map((cents) => euro.format(cents / 100))
         .concat(String(stats.people.activeStudents))
       await expect(page.locator('.dashboard-stat__value')).toHaveText(values)
+      if (width >= 1181) {
+        const geometry = await page
+          .locator('.dashboard-stat__value')
+          .evaluateAll((nodes) =>
+            nodes.map((node) => ({ font: getComputedStyle(node).fontSize, top: node.getBoundingClientRect().top })),
+          )
+        expect(new Set(geometry.map(({ font }) => font)).size).toBe(1)
+        expect(Math.max(...geometry.map(({ top }) => top)) - Math.min(...geometry.map(({ top }) => top))).toBeLessThan(
+          1,
+        )
+      }
       await expect(page.locator('.dashboard-drafts')).toContainText(euro.format(stats.drafts.totalCents / 100))
       await page.evaluate(() => document.fonts.ready)
       expect(

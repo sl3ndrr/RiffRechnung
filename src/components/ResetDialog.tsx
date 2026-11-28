@@ -8,12 +8,14 @@ export function ResetDialog({
   onClose,
   onExport,
   onReset,
+  returnFocusTo,
 }: {
   open: boolean
   demo: boolean
   onClose: () => void
   onExport: () => void
   onReset: () => Promise<void>
+  returnFocusTo: () => HTMLElement | null
 }) {
   const descriptionId = useId()
   const [confirmed, setConfirmed] = useState(false)
@@ -21,6 +23,15 @@ export function ResetDialog({
   const [error, setError] = useState<string | null>(null)
   const running = useRef(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
+  const [previousOpen, setPreviousOpen] = useState(open)
+  if (previousOpen !== open) {
+    setPreviousOpen(open)
+    if (open) {
+      setConfirmed(false)
+      setBusy(false)
+      setError(null)
+    }
+  }
   const close = () => {
     if (!running.current) onClose()
   }
@@ -49,6 +60,7 @@ export function ResetDialog({
       describedBy={descriptionId}
       size="small"
       onClose={close}
+      returnFocusTo={returnFocusTo}
       footer={
         <>
           <button

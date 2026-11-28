@@ -1,8 +1,13 @@
 import { calendarDaysBetween } from './calendar'
 import type { DashboardOpenItem, DashboardStats } from './dashboardStats'
 import { sumCents } from './money'
+import { euro } from './utils'
 
 const currentMonthFormatter = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' })
+
+export function dashboardNumberText(value: number, money = false) {
+  return money ? euro.format(value / 100) : String(value)
+}
 
 export function dashboardMonthLabel(now: Date): string {
   return currentMonthFormatter.format(now)

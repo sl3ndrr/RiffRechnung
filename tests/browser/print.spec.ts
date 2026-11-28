@@ -89,11 +89,20 @@ async function createPdf(
       }, appearance)
       await expect(rendering.locator('html')).toHaveAttribute('data-theme', appearance.theme)
       expect(
-        await rendering.locator('.invoice-paper, .invoice-paper *').evaluateAll((elements) =>
-          elements.every((element) => {
-            const style = getComputedStyle(element)
-            return style.animationName === 'none' && style.transitionProperty === 'none'
-          }),
+        await rendering.locator('.print-root, .invoice-paper, .invoice-paper *').evaluateAll((elements) =>
+          elements.every((element) =>
+            [null, '::before', '::after'].every((pseudo) => {
+              const style = getComputedStyle(element, pseudo)
+              return [
+                style.animationName,
+                style.transitionProperty,
+                style.transform,
+                style.translate,
+                style.rotate,
+                style.scale,
+              ].every((property) => property === 'none')
+            }),
+          ),
         ),
       ).toBe(true)
       await rendering.emulateMedia({ media: 'print' })

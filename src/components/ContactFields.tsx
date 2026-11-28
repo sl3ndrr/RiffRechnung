@@ -8,12 +8,12 @@ type Contact = { address: Address; email: string; phone: string }
 export function ContactFields({ contact, onChange }: { contact: Contact; onChange: (value: Contact) => void }) {
   const emailError = mailboxError(contact.email)
   const emailHint = useId()
-  const expanded = Boolean(emailError || contact.email || contact.phone || Object.values(contact.address).some(Boolean))
+  const expanded = Boolean(contact.email || contact.phone || Object.values(contact.address).some(Boolean))
   const address = (field: keyof Address, value: string) =>
     onChange({ ...contact, address: { ...contact.address, [field]: value } })
 
   return (
-    <OptionalFields title="Kontakt & Anschrift" expanded={expanded}>
+    <OptionalFields title="Kontakt & Anschrift" expanded={expanded} error={emailError}>
       <div className="form-grid form-grid--2">
         <label className="field">
           <span>E-Mail</span>

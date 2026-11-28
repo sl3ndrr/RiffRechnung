@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import type { ToastMessage } from '../types'
 import { useToastTimer } from '../hooks/useToastTimer'
 import { useMotionPresence } from '../hooks/useMotionPresence'
+import { useReducedMotion } from '../hooks/useReducedMotion'
+import { animateScreen } from '../lib/screenMotion'
 
 interface ToastRegionProps {
   messages: ToastMessage[]
@@ -36,7 +38,8 @@ function Toast({
   useLayoutEffect(() => {
     if (!present) onExited(toast.id)
   }, [onExited, present, toast.id])
-  if (!present) return null
+  // The region removes the slot and its inner toast in the same commit, so the
+  // remaining slots move only once when their neighbor finishes its exit.
   const Icon = toast.tone === 'success' ? CheckCircle2 : toast.tone === 'error' ? TriangleAlert : Info
   return (
     <div
@@ -109,32 +112,78 @@ export function ToastRegion({ messages, onDismiss }: ToastRegionProps) {
     element.className = 'toast-host'
     return element
   })
+  const region = useRef<HTMLDivElement>(null)
+  const positions = useRef(new Map<string, number>())
+  const reflows = useRef(new Map<string, Animation>())
+  const reduced = useReducedMotion()
+  const stopReflow = useCallback(() => {
+    reflows.current.forEach((animation) => animation.cancel())
+    reflows.current.clear()
+  }, [])
+
+  const measureSlots = useCallback(
+    (move: boolean) => {
+      const slots = [...(region.current?.children ?? [])] as HTMLElement[]
+      const measurements = slots.map((slot) => {
+        const id = slot.dataset.toastId!
+        const animation = reflows.current.get(id)
+        const transform = animation?.playState === 'running' ? getComputedStyle(slot).transform : 'none'
+        const offset = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42
+        const top = slot.getBoundingClientRect().top - offset
+        return { id, slot, top, delta: (positions.current.get(id) ?? top) + offset - top }
+      })
+      stopReflow()
+      positions.current = new Map(measurements.map(({ id, top }) => [id, top]))
+      if (!move) return
+      for (const { id, slot, delta } of measurements) {
+        if (Math.abs(delta) < 1) continue
+        const animation = animateScreen(
+          slot,
+          [{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0)' }],
+          '--motion-fast',
+        )
+        if (animation) reflows.current.set(id, animation)
+      }
+    },
+    [stopReflow],
+  )
   useLayoutEffect(() => {
     // Keep one portal host (and its running timers) when a modal opens. Inside
     // the top dialog, toast buttons belong to its focus trap and avoid inert.
     const placeHost = () => {
       const dialogs = [...document.querySelectorAll<HTMLElement>('.modal-layer')].filter((dialog) => !dialog.inert)
       const parent = dialogs.at(-1) ?? document.body
-      if (host.parentElement !== parent) parent.append(host)
+      if (host.parentElement !== parent) {
+        parent.append(host)
+        stopReflow()
+        measureSlots(false)
+      }
     }
     placeHost()
     const observer = new MutationObserver(placeHost)
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] })
     return () => {
       observer.disconnect()
+      stopReflow()
       host.remove()
     }
-  }, [host])
+  }, [host, measureSlots, stopReflow])
+  // Timer and hover state belong to each Toast, so only slot order and preference affect positions.
+  const slotOrder = JSON.stringify(displayed.map(({ id }) => id))
+  useLayoutEffect(() => {
+    measureSlots(!reduced)
+  }, [slotOrder, reduced, measureSlots])
   return createPortal(
-    <div className="toast-region" aria-live="polite" aria-atomic="false">
+    <div ref={region} className="toast-region" aria-live="polite" aria-atomic="false">
       {displayed.map((toast) => (
-        <Toast
-          key={toast.id}
-          toast={toast}
-          open={messages.some((message) => message.id === toast.id)}
-          onDismiss={onDismiss}
-          onExited={onExited}
-        />
+        <div className="toast-slot" data-toast-id={toast.id} key={toast.id}>
+          <Toast
+            toast={toast}
+            open={messages.some((message) => message.id === toast.id)}
+            onDismiss={onDismiss}
+            onExited={onExited}
+          />
+        </div>
       ))}
     </div>,
     host,
