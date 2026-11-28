@@ -1,13 +1,13 @@
+import { InvoiceItemRow } from './InvoiceItemRow'
+import { OptionalFields } from '../components/OptionalFields'
 import { decimalInputText, draftAmountChange, previewCents } from '../lib/money'
 import { reassignCorrectionStudent } from '../lib/documents'
 import { toggleDraftStudent } from '../lib/invoiceStudents'
-import { LEGACY_REVIEW_FIELDS } from '../lib/commands'
-import { applyItemNumberInput, itemNumberInput, adjustQuantity as adjustedQuantity, MIN_QUANTITY, MAX_QUANTITY, QUANTITY_INCREMENT } from '../lib/values'
+import { applyItemNumberInput, itemNumberInput, adjustQuantity as adjustedQuantity } from '../lib/values'
 import { invoiceDraftErrors } from '../lib/invoiceActions'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useEditorItemMotion } from '../hooks/useEditorItemMotion'
-import { Calendar, CircleDollarSign, Minus, Plus, Send, Trash2 } from 'lucide-react'
-import type { AppState, Guardian, InvoiceDraft, LessonType, RecipientRef, Settings, Student } from '../types'
+import { useEffect, useMemo, useState } from 'react'
+import { Calendar, CircleDollarSign, Plus, Send } from 'lucide-react'
+import type { AppState, Guardian, InvoiceDraft, InvoiceItem, LessonType, RecipientRef, Settings, Student } from '../types'
 import { FINALIZED_INVOICE_BLOCKED } from '../lib/safety'
 import { Modal } from '../components/Modal'
 import { applyLessonType, createLessonItem } from '../lib/invoiceDrafts'
@@ -15,8 +15,11 @@ import { billingPeriodFromItems } from '../lib/invoiceOutput'
 import { calculateDueDate } from '../lib/calendar'
 import { euro } from '../lib/utils'
 import { invoiceFinalizationErrors } from '../lib/invoiceRules'
-import { itemTotal } from '../lib/money'
 import { guardianIdsFor, recipientCanBillStudent, recipientKey, recipientRefs } from '../lib/recipients'
+
+import { previewInvoicePeriod, type InvoicePeriodPreview, type InvoicePeriodTemplate } from '../lib/invoicePeriod'
+import { freshId, uid } from '../lib/identities'
+import { ExtraLessonChoice } from './ExtraLessonChoice'
 
 const PERSON_SEARCH_THRESHOLD = 12
 const INVOICE_EDITOR_FORM_ID = 'invoice-editor-form'
@@ -28,33 +31,35 @@ interface InvoiceEditorProps {
   students: Student[]
   settings: Settings
   editing: boolean
+  period?: InvoicePeriodTemplate
   onClose: () => void
   onDirtyChange: (dirty: boolean) => void
   onSave: (draft: InvoiceDraft, finalize: boolean) => void
-  onConvert: (sourceId: string, reviewed: string[], guardianIds: string[], edited: InvoiceDraft) => void
 }
 
-export function InvoiceEditor({ state, open, draft, guardians, students, settings, editing, onClose, onDirtyChange, onSave, onConvert }: InvoiceEditorProps) {
+export function InvoiceEditor({ state, open, draft, guardians, students, settings, editing, period, onClose, onDirtyChange, onSave }: InvoiceEditorProps) {
   const [form, setForm] = useState<InvoiceDraft>(draft)
+  const [periodPreview, setPeriodPreview] = useState<InvoicePeriodPreview | null>(null)
+  const [targetMonth, setTargetMonth] = useState('')
+  const [periodError, setPeriodError] = useState('')
+  const [extraDatesAdded, setExtraDatesAdded] = useState<string[]>([])
   const [numberInputs, setNumberInputs] = useState<Record<string, Partial<Record<'quantity' | 'unitPrice', string>>>>({})
   const [errors, setErrors] = useState<string[]>([])
   const [personSearch, setPersonSearch] = useState('')
   const [selectionNotice, setSelectionNotice] = useState('')
-  const [reviewed, setReviewed] = useState<string[]>([])
-  const [conversionRecipients, setConversionRecipients] = useState<string[]>([])
-  const itemsRef = useRef<HTMLDivElement>(null)
   const validNumbers = !form.items.some((item) => (['quantity', 'unitPrice'] as const).some((field) => itemNumberInput(numberInputs[item.id]?.[field] ?? decimalInputText(item[field]), field) === null))
-  const prepareItemExit = useEditorItemMotion(itemsRef, form.items.map((item) => item.id).join(','), open, validNumbers && previewCents(form) !== null)
 
   useEffect(() => {
+    setPeriodPreview(period ? previewInvoicePeriod(period) : null)
+    setTargetMonth(period?.defaultMonth ?? '')
+    setExtraDatesAdded([])
+    setPeriodError('')
     setForm(structuredClone(draft))
     setNumberInputs({})
     setErrors([])
     setSelectionNotice('')
     setPersonSearch('')
-    setReviewed([])
-    setConversionRecipients(guardianIdsFor(draft.recipients).length === 1 ? [...guardianIdsFor(draft.recipients)] : [])
-  }, [draft, open])
+  }, [draft, open, period])
 
   const linkedGuardianIds = useMemo(() => new Set(form.studentIds.flatMap((id) => students.find((student) => student.id === id)?.guardianIds ?? [])), [form.studentIds, students])
   const selectedRecipients = recipientRefs(form)
@@ -70,10 +75,36 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
   const total = cents === null ? null : cents / 100
   const change = draftAmountChange(draft)
   const calculatedPeriod = billingPeriodFromItems(form.items, form.invoiceDate)
-  const dirty = JSON.stringify(form) !== JSON.stringify(draft)
+  const dirty = !validNumbers || JSON.stringify(form) !== JSON.stringify(periodPreview?.draft ?? draft)
+  const pendingMonthChange = periodPreview !== null && targetMonth !== periodPreview.month
+  const openDateChecks = periodPreview?.checks.filter((check) => {
+    const item = form.items.find((entry) => entry.id === check.itemId)
+    return item && (!item.serviceDate || (check.targetMonth && !item.serviceDate.startsWith(`${check.targetMonth}-`)))
+  }) ?? []
+  const periodBlocked = Boolean(periodPreview && (pendingMonthChange || openDateChecks.length || form.items.some((item) => !item.serviceDate)))
+  const applyTargetMonth = (month: string) => {
+    if (!period || !month) return
+    try {
+      const next = previewInvoicePeriod(period, month)
+      setPeriodPreview(next)
+      setForm(next.draft)
+      setNumberInputs({})
+      setExtraDatesAdded([])
+      setSelectionNotice('')
+      setErrors([])
+      setPeriodError('')
+    } catch {
+      setPeriodError('Der Zielmonat liegt außerhalb des verfügbaren Kalenderbereichs.')
+    }
+  }
+  const addExtraLesson = (item: InvoiceItem, serviceDate: string) => {
+    const occupied = new Set([...state.invoices.flatMap((invoice) => invoice.items), ...form.items].map((entry) => entry.id))
+    const id = freshId('item', occupied, uid)
+    setForm((current) => ({ ...current, items: [...current.items, { ...item, id, serviceDate }] }))
+    setExtraDatesAdded((current) => [...current, serviceDate])
+  }
   const correctionBlockers = form.correction ? invoiceFinalizationErrors(state, form) : []
 
-  useEffect(() => { setReviewed([]) }, [form, conversionRecipients])
   useEffect(() => { onDirtyChange(open && dirty) }, [dirty, onDirtyChange, open])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
@@ -127,13 +158,6 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
     if (item) updateNumber(id, 'quantity', String(adjustedQuantity(item.quantity, direction)))
   }
 
-  const updateServiceDate = (id: string, serviceDate: string) => {
-    setForm((current) => {
-      const items = current.items.map((item) => item.id === id ? { ...item, serviceDate } : item)
-      return { ...current, items }
-    })
-  }
-
   const updateLessonType = (id: string, lessonType: LessonType) => {
     setNumberInputs((current) => ({ ...current, [id]: { ...current[id], unitPrice: undefined } }))
     setForm((current) => ({
@@ -164,6 +188,7 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
 
   const submit = (finalize: boolean) => {
     const issued = form.id && state.invoices.some((invoice) => invoice.id === form.id && Boolean(invoice.number))
+    if (periodBlocked) return
     const nextErrors = issued ? [FINALIZED_INVOICE_BLOCKED] : invoiceDraftErrors(state, form, finalize)
     if (!form.correction && form.items.some((item) => !form.studentIds.includes(item.studentId))) nextErrors.push('Bitte die erhaltenen Positionen einer ausgewählten lernenden Person zuordnen, bevor du speicherst oder finalisierst.')
     if (!validNumbers) nextErrors.push('Bitte die Preise und Mengen vervollständigen. Ungültige Zwischenwerte werden nicht gespeichert.')
@@ -173,19 +198,11 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
     }
   }
 
-  const legacyDraft = form.recipientStrategy === 'separate' && !form.correction
-  const convert = () => {
-    if (!form.id) { setErrors(['Der historische Entwurf muss vor der Umwandlung gespeichert sein.']); return }
-    if (form.items.some((item) => (['quantity', 'unitPrice'] as const).some((field) => itemNumberInput(numberInputs[item.id]?.[field] ?? decimalInputText(item[field]), field) === null))) { setErrors(['Bitte Preise und Mengen vor der Übernahme vervollständigen.']); return }
-    if (!LEGACY_REVIEW_FIELDS.every((field) => reviewed.includes(field))) { setErrors(['Bitte alle Angaben einzeln prüfen und bestätigen.']); return }
-    onConvert(form.id, reviewed, conversionRecipients, form)
-  }
-
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={form.correction ? 'Korrekturentwurf bearbeiten' : editing ? 'Entwurf bearbeiten' : 'Neue Rechnung'}
+      title={form.correction ? 'Korrekturentwurf bearbeiten' : editing ? 'Entwurf bearbeiten' : period ? 'Für nächsten Zeitraum' : 'Neue Rechnung'}
       eyebrow="Rechnungseditor"
       size="large"
       initialFocus="title"
@@ -193,11 +210,8 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
         <>
           <div className="modal-total"><span>Gesamt</span><strong>{total === null ? 'Ungültiger Betrag' : euro.format(total)}</strong></div>
           <button className="button button--text" type="button" onClick={onClose}>Abbrechen</button>
-          {legacyDraft ? (
-            <button className="button button--primary" type="button" onClick={convert}>Als gemeinsamen Entwurf übernehmen</button>
-          ) : (
-            <><button className="button button--tonal" type="submit" form={INVOICE_EDITOR_FORM_ID}>Als Entwurf speichern</button><button className="button button--primary" type="button" disabled={correctionBlockers.length > 0} onClick={() => submit(true)}><Send aria-hidden="true" /> Finalisieren</button></>
-          )}
+          <button className="button button--tonal" type="submit" form={INVOICE_EDITOR_FORM_ID} disabled={periodBlocked}>Als Entwurf speichern</button>
+          <button className="button button--primary" type="button" disabled={periodBlocked || correctionBlockers.length > 0} onClick={() => submit(true)}><Send aria-hidden="true" /> Finalisieren</button>
         </>
       }
     >
@@ -206,12 +220,29 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
         {errors.length > 0 && <div className="form-errors" role="alert"><strong>Bitte noch prüfen:</strong><ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div>}
         {correctionBlockers.length > 0 && <div className="form-errors" role="status"><strong>Für den Abschluss der Korrektur:</strong><ul>{correctionBlockers.map((error) => <li key={error}>{error}</li>)}</ul></div>}
 
-        {legacyDraft && <section className="form-section" aria-label="Historischen Entwurf prüfen">
-          <h3>Historischer Aufteilungsentwurf</h3>
-          <p>Dieser Entwurf bleibt bis zur bestätigten Umwandlung unverändert. Prüfe die unten sichtbaren Lernenden, Positionen und den Rechnungshinweis. Teilbeträge und gemeinsame Texte können Angaben zu anderen Personen enthalten. Eine neue Rechnungsnummer entsteht erst bei einer späteren Finalisierung.</p>
-          <p>Ursprüngliche Empfänger: {guardianIdsFor(draft.recipients).map((id) => guardians.find((guardian) => guardian.id === id)?.name ?? `Gelöschte Person (${id})`).join(', ')}</p>
-          {guardianIdsFor(form.recipients).length > 1 && <fieldset className="chip-fieldset"><legend>Empfänger für den neuen gemeinsamen Entwurf ausdrücklich wählen</legend>{eligibleGuardians.map((guardian) => <label key={guardian.id} className="choice-chip"><input type="checkbox" checked={conversionRecipients.includes(guardian.id)} onChange={() => setConversionRecipients((current) => current.includes(guardian.id) ? current.filter((id) => id !== guardian.id) : [...current, guardian.id])} />{guardian.name}</label>)}</fieldset>}
-          <fieldset><legend>Prüfung bestätigen</legend>{LEGACY_REVIEW_FIELDS.map((field) => <label key={field} className="field"><input type="checkbox" checked={reviewed.includes(field)} onChange={() => setReviewed((current) => current.includes(field) ? current.filter((entry) => entry !== field) : [...current, field])} />{field} geprüft</label>)}</fieldset>
+        {periodPreview && <section className="form-section period-preview" aria-labelledby="period-preview-title">
+          <h3 id="period-preview-title">Unterrichtstermine prüfen</h3>
+          <label className="field period-target">
+            Zielmonat
+            <input type="month" value={targetMonth} onChange={(event) => {
+              const month = event.target.value
+              setTargetMonth(month)
+              setPeriodError('')
+              if (month && !dirty && month !== periodPreview.month) applyTargetMonth(month)
+            }} />
+          </label>
+          {pendingMonthChange && <div className="notice" role="status">
+            <p>{targetMonth ? 'Für den neuen Zielmonat wird die Vorschau aus der ursprünglichen Rechnung aufgebaut. Dabei gehen Änderungen an diesem Entwurf verloren.' : 'Wähle einen Zielmonat oder behalte den bisherigen Monat.'}</p>
+            <div className="button-row">
+              <button type="button" className="button button--tonal" onClick={() => { setTargetMonth(periodPreview.month); setPeriodError('') }}>Bearbeitung behalten</button>
+              {!!targetMonth && <button type="button" className="button button--tonal" onClick={() => applyTargetMonth(targetMonth)}>Monat ändern und Bearbeitung verwerfen</button>}
+            </div>
+          </div>}
+          {periodError && <p className="field-error" role="alert">{periodError}</p>}
+          {openDateChecks.length > 0 && <p className="field-hint field-hint--warning" role="status">Klärung nötig für {openDateChecks.length} {openDateChecks.length === 1 ? 'Position' : 'Positionen'}. Speichern und Finalisieren werden danach verfügbar.</p>}
+          {periodPreview.extras.filter(({ date }) => !extraDatesAdded.includes(date)).map((extra) =>
+            <ExtraLessonChoice key={extra.date} extra={extra} students={students} onAdd={addExtraLesson} />,
+          )}
         </section>}
 
         {form.correction && <section className="form-section" aria-label="Korrektur und Neuzuordnung">
@@ -221,7 +252,7 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
           {guardianIdsFor(form.recipients).filter((id) => !guardians.some((guardian) => guardian.id === id)).map((id) => <label className="field" key={id}><span>Gelöschte empfangende Person ({id}) ersetzen</span><select value={id} onChange={(event) => setForm((current) => { const recipients = current.recipients.map((ref) => ref.type === 'guardian' && ref.id === id ? { ...ref, id: event.target.value } : ref); return { ...current, recipients: [...new Map(recipients.map((ref) => [recipientKey(ref), ref])).values()] } })}><option value={id}>Zuordnung erforderlich</option>{guardians.map((guardian) => <option key={guardian.id} value={guardian.id}>{guardian.name}</option>)}</select></label>)}
         </section>}
         <section className="form-section">
-          <div className="form-section__heading"><span>1</span><div><h3>Für wen?</h3><p>Lernende und Rechnungsempfänger auswählen.</p></div></div>
+          <div className="form-section__heading"><h3>Für wen?</h3></div>
           {selectionNotice && <p className="field-hint" role="status">{selectionNotice}</p>}
           {!form.correction && form.items.some((item) => !form.studentIds.includes(item.studentId)) && <p className="field-hint field-hint--warning" role="status">Alle Positionen bleiben erhalten. Wähle eine Ersatzperson oder ordne die Positionen unten ausdrücklich einer ausgewählten Person zu. Speichern und Finalisieren sind erst nach gültiger Zuordnung möglich.</p>}
           {showPersonSearch && <label className="field"><span>Personen suchen</span><input type="search" value={personSearch} onChange={(event) => setPersonSearch(event.target.value)} /></label>}
@@ -232,47 +263,46 @@ export function InvoiceEditor({ state, open, draft, guardians, students, setting
 
 
         <section className="form-section">
-          <div className="form-section__heading"><span>2</span><div><h3>Zeitraum & Fälligkeit</h3><p>Die formalen Angaben der Rechnung.</p></div></div>
+          <div className="form-section__heading"><h3>Zeitraum & Fälligkeit</h3></div>
           <div className="form-grid form-grid--3">
             <label className="field"><span>Rechnungsdatum</span><div className="input-with-icon"><Calendar aria-hidden="true" /><input type="date" value={form.invoiceDate} onChange={(event) => updateInvoiceDate(event.target.value)} /></div></label>
-            <label className="field"><span>Fällig am</span><div className="input-with-icon"><Calendar aria-hidden="true" /><input type="date" value={form.dueDate} readOnly /></div><small>{settings.paymentTermDays} Tage nach Rechnungsdatum</small></label>
-            <label className="field"><span>Leistungszeitraum</span><input type="text" value={calculatedPeriod} readOnly /><small>Automatisch aus den Positionsdaten</small></label>
+            <label className="field field--derived"><span>Fällig am</span><div className="input-with-icon"><Calendar aria-hidden="true" /><input type="date" value={form.dueDate} readOnly /></div><small>{settings.paymentTermDays} Tage nach Rechnungsdatum</small></label>
+            <label className="field field--derived"><span>Leistungszeitraum</span><input type="text" value={calculatedPeriod} readOnly /><small>Automatisch aus den Positionsdaten</small></label>
           </div>
         </section>
 
         <section className="form-section">
-          <div className="form-section__heading form-section__heading--action"><span>3</span><div><h3>Positionen</h3><p>Unterricht, Pauschalen oder sonstige Leistungen.</p></div><button className="button button--tonal" type="button" onClick={addItem}><Plus aria-hidden="true" /> Position</button></div>
-          <div ref={itemsRef} className="editor-items">
-            {form.items.map((item, index) => (
-              <div className="editor-item" data-item-id={item.id} key={item.id}>
-                <div className="editor-item__header">
-                  <span className="editor-item__number">{`Position ${index + 1}`}</span>
-                  <button className="icon-button editor-item__delete" type="button" onClick={() => { prepareItemExit(item.id); setForm((current) => { const items = current.items.filter((candidate) => candidate.id !== item.id); return { ...current, items } }) }} aria-label={`Position ${index + 1} löschen`}><Trash2 aria-hidden="true" /></button>
-                </div>
-                <div className="editor-item__core">
-                  <label className="field field--date"><span>Datum</span><input type="date" value={item.serviceDate} onChange={(event) => updateServiceDate(item.id, event.target.value)} /></label>
-                  <label className="field field--description"><span>Beschreibung</span><input type="text" value={item.description} onChange={(event) => updateItem(item.id, 'description', event.target.value)} placeholder="z. B. Akkordwechsel (Solo)" /></label>
-                  <div className="field field--quantity"><span id={`quantity-label-${item.id}`}>Menge</span><div className="quantity-stepper"><button type="button" onClick={() => adjustQuantity(item.id, -1)} disabled={item.quantity <= MIN_QUANTITY} aria-label={`Menge für Position ${index + 1} um ${QUANTITY_INCREMENT} verringern`}><Minus aria-hidden="true" /></button><input aria-labelledby={`quantity-label-${item.id}`} aria-describedby={`quantity-hint-${item.id}`} type="text" inputMode="decimal" aria-invalid={itemNumberInput(numberInputs[item.id]?.quantity ?? String(item.quantity), 'quantity') === null} value={numberInputs[item.id]?.quantity ?? String(item.quantity)} onKeyDown={(event) => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); adjustQuantity(item.id, event.key === 'ArrowUp' ? 1 : -1) } }} onChange={(event) => updateNumber(item.id, 'quantity', event.target.value)} /><button type="button" onClick={() => adjustQuantity(item.id, 1)} disabled={item.quantity >= MAX_QUANTITY} aria-label={`Menge für Position ${index + 1} um ${QUANTITY_INCREMENT} erhöhen`}><Plus aria-hidden="true" /></button></div><small id={`quantity-hint-${item.id}`}>0,01 bis 99,99</small></div>
-                  <label className="field field--price"><span id={`price-label-${item.id}`}>Einzelpreis</span><div className="input-with-suffix"><input aria-labelledby={`price-label-${item.id} price-currency-${item.id}`} aria-describedby={`price-hint-${item.id}`} type="text" inputMode="decimal" aria-invalid={itemNumberInput(numberInputs[item.id]?.unitPrice ?? decimalInputText(item.unitPrice), 'unitPrice') === null} value={numberInputs[item.id]?.unitPrice ?? decimalInputText(item.unitPrice)} onChange={(event) => updateNumber(item.id, 'unitPrice', event.target.value)} /><span id={`price-currency-${item.id}`}>€</span></div><small id={`price-hint-${item.id}`}>EUR je Einheit{(decimalInputText(item.unitPrice).split('.')[1]?.length ?? 0) > 2 && '; gespeicherte Untercentpräzision bleibt erhalten.'}</small></label>
-                  <div className="editor-item__total"><span>Betrag</span><strong>{previewCents({ items: [item] }) === null ? 'Ungültiger Betrag' : euro.format(itemTotal(item))}</strong></div>
-                </div>
-                <div className="editor-item__additional">
-                  <label className="field field--unit"><span>Einheit</span><select value={item.unit} onChange={(event) => updateItem(item.id, 'unit', event.target.value)}><option>Std.</option><option>Pauschale</option><option>Stück</option></select></label>
-                  <label className="field field--lesson-type"><span>Art</span><select value={item.lessonType} onChange={(event) => updateLessonType(item.id, event.target.value as LessonType)}><option value="solo">Solo</option><option value="duo">Duo</option></select></label>
-                  {(form.studentIds.length > 1 || !form.correction && !form.studentIds.includes(item.studentId)) && <label className="field field--student"><span>Lernende Person</span><select value={item.studentId} onChange={(event) => updateItem(item.id, 'studentId', event.target.value)}>{!form.studentIds.includes(item.studentId) && <option value={item.studentId}>Nicht ausgewählt: {students.find((student) => student.id === item.studentId)?.name ?? item.studentId}</option>}{form.studentIds.map((id) => <option key={id} value={id}>{students.find((student) => student.id === id)?.name}</option>)}</select></label>}
-                </div>
-              </div>
-            ))}
+          <div className="form-section__heading form-section__heading--action"><h3>Positionen</h3><button className="button button--tonal" type="button" onClick={addItem}><Plus aria-hidden="true" /> Position</button></div>
+          <div className="editor-items">
+            {form.items.map((item, index) => {
+              const check = openDateChecks.find((entry) => entry.itemId === item.id)
+              const omit = () => {
+                setForm((current) => ({ ...current, items: current.items.filter((entry) => entry.id !== item.id) }))
+              }
+              return <InvoiceItemRow
+                key={item.id}
+                item={item}
+                index={index}
+                students={students}
+                studentIds={form.studentIds}
+                showUnassigned={!form.correction}
+                numberInput={numberInputs[item.id]}
+                period={Boolean(periodPreview)}
+                check={check}
+                onOmit={omit}
+                onUpdate={(field, value) => updateItem(item.id, field, value)}
+                onNumber={(field, value) => updateNumber(item.id, field, value)}
+                onAdjust={(direction) => adjustQuantity(item.id, direction)}
+                onLessonType={(lessonType) => updateLessonType(item.id, lessonType)}
+              />
+            })}
             {!form.items.length && <button className="add-position-placeholder" type="button" onClick={addItem}><CircleDollarSign aria-hidden="true" /><strong>Erste Position ergänzen</strong><span>Datum, Thema, Menge und Preis erfassen</span></button>}
           </div>
         </section>
 
-        <section className="form-section">
-          <div className="form-section__heading"><span>4</span><div><h3>Rechnungshinweis</h3><p>Individuelle Hinweise für diese Rechnung.</p></div></div>
-          <div className="form-grid form-grid--2">
-            <label className="field"><span id="invoice-note-label">Freitext / Hinweis</span><textarea aria-labelledby="invoice-note-label" rows={4} value={form.freeText} onChange={(event) => setForm({ ...form, freeText: event.target.value })} placeholder="Optional" /></label>
-          </div>
-        </section>
+        <OptionalFields title="Rechnungshinweis" expanded={Boolean(form.freeText.trim())}>
+          <label className="field"><span id="invoice-note-label">Freitext / Hinweis</span><textarea aria-labelledby="invoice-note-label" rows={3} value={form.freeText} onChange={(event) => setForm({ ...form, freeText: event.target.value })} /></label>
+        </OptionalFields>
       </form>
     </Modal>
   )

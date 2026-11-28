@@ -1,4 +1,4 @@
-import { cleanInvoiceTexts } from './legacyInvoiceTexts'
+import { canonical } from './canonical'
 import type { AppState, Invoice } from '../types'
 
 export const FINALIZED_INVOICE_BLOCKED =
@@ -12,18 +12,6 @@ export function assertInvoiceEditable(invoice: Invoice | undefined): void {
   if (invoice && isFinalizedInvoice(invoice)) throw new Error(FINALIZED_INVOICE_BLOCKED)
 }
 
-// Key order in an imported JSON object does not change its content.
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
-  if (value && typeof value === 'object')
-    return `{${Object.entries(value)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`)
-      .join(',')}}`
-  return JSON.stringify(value) ?? 'null'
-}
-
 function originalContent(invoice: Invoice): string {
   const content = { ...invoice }
   delete content.sentAt
@@ -31,8 +19,6 @@ function originalContent(invoice: Invoice): string {
 }
 
 export function assertOriginalsPreserved(current: AppState, next: AppState): void {
-  // P09 permits deletion of these text fields only; every other original value stays protected.
-  if ((current as { schemaVersion: number }).schemaVersion < 15) current = cleanInvoiceTexts(current)
   for (const evidence of current.historicalSnapshotCorrections) {
     if (
       !next.historicalSnapshotCorrections.some(

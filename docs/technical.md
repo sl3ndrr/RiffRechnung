@@ -1,125 +1,82 @@
-# Technik und Migration
+# Technik und Prüfungen
 
-[README](../README.md) erklärt die Bedienung, [Release-Notizen](releases.md) die Versionslogik. Ausführliche frühere Implementierungs- und Prüfberichte bleiben im [Nachweisindex](evidence.md) erreichbar.
+Die Bedienung steht im [README](../README.md). Frühere Ausbaustände und ihre Prüfberichte stehen in den [Release-Notizen](releases.md) und im [Nachweisindex](evidence.md).
 
-## Stack und Version
+## Toolchain
 
-Aktuelle App-Version: **1.2.2**. React 19, TypeScript 5.7, Vite 6; Inter, Lucide und `qrcode` für UI/GiroCode. Aufgelöste Versionen stehen in `package-lock.json`, `.nvmrc` verlangt Node 22. `package.json.version` ist die einzige App-Versionsquelle; `src/version.ts` importiert sie mit bestehendem `resolveJsonModule`. Beide Lockfile-Wurzelversionen folgen ihr. Historische UI-Nummern sind keine aktuelle Versionsvorgabe.
+React 19, TypeScript 5.7 und Vite 6 bilden die App. Inter, Lucide und `qrcode` werden mit dem Build ausgeliefert. `.nvmrc` verlangt Node 22. `package-lock.json` fixiert die Abhängigkeiten und die Playwright-Version. `src/version.ts` übernimmt die Anzeigeversion aus `package.json`.
 
-## Speicherung, Theme und Reset
+## Speichervertrag
 
-`StorageSession` validiert und prüft Originalschutz vor dem Schreiben über Queue und originweiten Web Lock. Ohne Web Locks ist der echte Bestand schreibgeschützt, Export bleibt möglich. Die Demo benutzt keine echten Speicher-/Schreiblocks. `localStorage` enthält Speicherumschlag 4, Datenschema 15, Bestands-ID, Revision, Commit-ID, Abstammung und Daten unter `riffrechnung-state-v4`; Vorgängerstand und Wiederherstellungsnachweise gehören zum Speicherprotokoll. App und JSON verschlüsseln die Daten nicht; Rechnungsdaten werden durch die App nicht an einen Server übertragen.
-Vor Writes werden aktuelle Speicher-/Legacy-Tokens geprüft; andere Tabs oder alter Code dürfen nicht unbemerkt überschreiben. Batch-Schreibfehler stellen vorherige Werte wieder her. Unbekannte neuere Formate bleiben schreibgeschützt. Einstellungen werden ausdrücklich gespeichert; Export enthält gespeicherte Daten, Import verlangt Prüfung und Bestätigung.
+`src/lib/storageFormat.ts` definiert Speicherumschlag **5** und Datenschema **16**. Die neuen Schlüssel sind:
 
-Theme ist die sofort gespeicherte Ausnahme: Topbar/Einstellungen verwenden `changeThemeState` über `commit`, verändern nur `settings.theme` und protokollieren „Farbschema geändert“. Kontodaten werden dabei nicht normalisiert oder neu geprüft; Bestandsvalidierung/Originalschutz bleiben aktiv. Das Formular hält keine Theme-Kopie und übernimmt beim Speichern die aktuelle Queue-Auswahl. Demo-Änderungen bleiben in der Sitzung.
-`riffrechnung-theme-hint` enthält nur bestätigte echte Werte `light`/`dark`/`system` für das Inline-Startskript; ungültig/fehlend/unlesbar bedeutet `system`. Er ist keine Bestandsquelle. `WorkspaceShell` setzt nach synchronem Laden vor dem ersten Paint die bestätigte Farbe und `theme-color`; `theme.ts` löst Systemwechsel auf. Der erste Paint bleibt ohne Animation.
-`useThemeChange` zeigt den letzten Wunsch sofort mit `flushSync`; angewendet wird er synchron im nativen View-Transition-Callback, danach beginnt `commit`. Das Callback gibt keine Storage-Promise zurück: pausiertes Rendering wartet nicht auf Web Locks. Fehler setzen ohne Fade auf den bestätigten Stand zurück. Request-ID und Reveal-Generation verhindern veraltete Rückmeldungen/Callbacks. Gestartete Commits bleiben in der Queue; vor ihrem Callback übersprungene Wünsche schreiben nichts. Unmount beendet den Reveal; Bewegungsabschaltung führt einen noch wartenden Callback einmalig aus. Die Reveal-Ebene lässt weitere Klicks durch.
-
-Der bestätigte Vollreset ist ein eigener `StorageSession`-Pfad, getrennt von Edit/Import und `resetUnissuedState`, mit derselben Queue, Lock-, Konflikt- und Rollback-Grenze. Er entfernt nur bekannte App-Schlüssel einschließlich Altbestand, Vorgänger, Archive und Exportzeitpunkt; beim nächsten Speichern entsteht eine neue Dataset-Identität. Echter Storage bleibt in der Demo unangetastet. Der Dialog startet auf Abbrechen, verlangt eine Checkbox und hält beim JSON-Export offen, setzt aber die Bestätigung zurück.
-
-## Belege, Entwürfe, Nummern und Zahlungen
-
-`DocumentVersion` enthält finale Ausgabe-Snapshots, Zeitraum und Centbeträge jeweils einmal; `selectInvoice` leitet die Ausgabesicht ab. `content` dupliziert diese Informationen nicht. `safety.ts` schützt bekannte Versionen, Snapshot-Nachweise, Nummernregister, Zahlungen und bisherige Zuordnungen. Verwaltungs-/Klärungshistorien wachsen weiter. Korrekturen erhalten neue Versionen/Nummern; Originale bleiben erhalten. Zahlungstag und Zuordnung dürfen ausdrücklich berichtigt werden; Ursprung, Betrag, Erfassungszeit und alte Zuordnungshistorie bleiben geschützt.
-`recipients` ist die Belegempfängerquelle; `Student.guardianIds` die Stammdatenzuordnung. Gemeinsame Empfänger müssen alle ausgewählten Lernenden abrechnen dürfen. Anschriften werden je Empfänger aus dem Snapshot gedruckt; historische Lücken werden nicht mit heutigen Stammdaten ergänzt.
-`invoiceStudents.ts` erhält Positionen normaler Entwürfe/Kopien beim Abwählen. Nicht mehr ausgewählte Zuordnungen bleiben sichtbar und blockieren Speichern/Finalisieren (`studentIds`-Mitgliedschaft). Eindeutige Ersatzpersonen übernehmen betroffene Positionen in beiden Auswahlreihenfolgen; bei mehreren Kandidaten ist Einzelzuordnung erforderlich, auch bei nur einer verbleibenden Person. Ohne Lernende bleiben Positionen erhalten. Empfängervorschläge werden dedupliziert und mit `recipientCanBillStudent` begrenzt; Änderungen stehen in `role="status"`. Erstauswahl im leeren Entwurf erzeugt eine Standardposition. Korrekturen behalten `reassignCorrectionStudent`. Datum ändert Datum/Fälligkeit, Freitext den Hinweis, ausdrückliches Solo/Duo Beschreibungssuffix und Standardpreis.
-`invoiceNumbering.ts` vergibt `YYYY-NNNN-Kennung` jährlich je Person/Kombination. `a+b` folgt kanonischer Vergabereihenfolge und unterscheidet sich von `ab`. Restore übernimmt Reservierungen/höhere Zähler; alte globale, nichtjährliche oder mehrdeutige Kreise werden konservative Mindeststände mit möglichen Lücken. Neue Kreise erhöhen keinen globalen Zähler.
-`money.ts` nutzt ganzzahlige Dezimalarithmetik und kaufmännische Centrundung je neuer Position; historische Ausgabebeträge werden nicht neu berechnet. `calendar.ts` verwendet gültige gregorianische `YYYY-MM-DD` und lokale Kalendertage. Jahr/Zeitraum/Zahlungsstatus sind abgeleitet; alte Rohstatus-/Datumswerte bleiben Nachweise. Überfälligkeit verlangt einen offenen aktiven Anspruch, unbekannte Zahlungstage bleiben unbekannt.
-Neue Konten verlangen gültige deutsche IBAN, Kontoinhaber und gegebenenfalls gültige BIC. Optionale Kontakt-E-Mail ist eine ASCII-dot-atom-Adresse ohne Anzeigenamen oder Steuerzeichen (`mailbox.ts`); historische Abweichungen werden beim Import gemeldet.
-
-## PDF
-
-`InvoicePrint` nutzt eigene helle `invoice-*`-Tokens, gebündelte Inter-Schrift und keine Animationen/Transitions. `invoicePrintGroups` gruppiert nur die Ausgabe chronologisch nach Monaten, mit Originalreihenfolge je Monat und ungültigen/fehlenden Daten zuletzt. `outputItemCents`, `sumCents` und `invoiceTotalCents` liefern Positionen, Zwischensummen und Endsumme. Ein Monat braucht keine Zwischensumme. Abweichende historische Gesamtbeträge oder unsichere Centaddition erzeugen flache Originalreihenfolge mit unveränderten Beträgen.
-Die native Tabelle wiederholt den Kopf und hält Positionszeilen zusammen. Summe, „Privatrechnung“ und Zahlungsdaten bilden einen unteilbaren Inline-Block; `break-inside: avoid` allein reicht in Chromium nicht. Lange Hinweise dürfen danach weiterlaufen. Seitenrandboxen liefern Referenz/Seitenzahlen; mit `CSSMarginRule` entfällt die normale Druckfußzeile, sonst bleibt sie als Fallback. Einzeilige Positionen haben 3,5 pt Padding und 0,5-pt-Linien; Monatsköpfe schmale Bänder, Hilfszeilen sind verborgen. Endsumme mit kräftigem Rahmen/monochromem Fallback; Tabellenblau `#2474DF` erreicht mit weißer kleiner Schrift mindestens 4,5:1.
-GiroCode verwendet eingefrorene Konto-/Betrags-/Nummerndaten. Druck wartet auf Schrift/Bilder und verwirft verspätete Ergebnisse anderer Anforderungen; QR-Fehler verlangen ausdrückliche Bestätigung für Ausgabe ohne GiroCode. `invoice-paper`/`print-root` setzen Animationen/Transitions auf `none`, Deckkraft auf 1; `html` erzwingt im Druck `color-scheme: light !important` einschließlich Seitenfläche/Randboxen. `onPrintReady` wartet auf keine Bewegung.
-
-## Dashboard und Listen
-
-`dashboardStats(state, now, year?)` liest rein; Jahr ist standardmäßig das lokale Jahr von `now`, Monate sind immer 1–12. `availableYears` enthält bestätigte Zahlungsjahre und laufendes Jahr absteigend. Jeder Zahlungsdatensatz zählt einmal, auch zu ersetzten/archivierten Belegen oder nach Zuordnungswechsel. Teilzahlungen zählen nach bestätigtem Tag; `confirmedPaymentDay` bezeichnet dagegen vollständige Begleichung. Unbekannte Tage gehören nur zu `paid.allTimeCents`/`withoutConfirmedDay`, nicht Jahresbetrag/Monatsreihe.
-Offene Ansprüche folgen `isActiveClaim`, `openCents`, `effectiveStatus`; Archive entfallen, Korrekturentwürfe ersetzen Originalansprüche nicht. Labels stammen aus Snapshots. `calendarDaysBetween` vermeidet Millisekundenrechnung; zukünftige Rechnungen zeigen null Tage seit Ausstellung, `daysUntilDue` ist nichtnegativ. `drafts.count`/`totalCents` enthalten berechenbare Entwürfe, `uncalculableCount` die übrigen, `totalCount` beide. Summen verwenden `sumCents`: ohne Überzahlung gilt Summe = Zuordnung + Rest. Überzahlte niedrigere Korrekturen behalten den vollen Zahlungseingang bei Rest null.
-`Dashboard.tsx` memoisiert Bestand/Uhr/Jahr, aktualisiert die Uhr minütlich und folgt ohne ausdrückliche Jahreswahl dem laufenden Jahr. Begrüßung: 05:00–10:59 „Guten Morgen“, 11:00–17:59 „Guten Tag“, sonst „Guten Abend“, ergänzt um das erste Wort des bestätigten Ausstellernamens. Durchschnitt: Jahressumme geteilt durch bisherige Monate im laufenden Jahr, sonst zwölf, auf Cent gerundet. Nächste Fälligkeit: frühester nicht überfälliger offener Termin einschließlich heute; rein überfällige Ansprüche liefern keinen. Dekorativer Fristanteil bleibt 0–1.
-Dashboard ist Startziel sowie Restore-/Resetziel. Die Vorschau umfasst acht offene Ansprüche; „Alle in Rechnungen anzeigen“ setzt den Chip „Offen“ (`unpaid`) für aktive, nicht archivierte positive Restbeträge. Rechnungssprünge erhalten Detail-Fokus/Escape. „Person anlegen“ öffnet ohne Erziehungsberechtigte deren Formular, sonst Lernende. Backup-Erinnerung gilt nur echt, bei Rechnungen und fehlendem Export oder mehr als 30 × 24 Stunden seit Export, über den bestehenden `useLocalWorkspace`-Export.
-Die Rechnungsliste gruppiert nach Rechnungsdatum, nicht Leistungszeitraum; Monatsköpfe summieren gefilterte Belege. Alle Monate starten offen; Einklappzustand bleibt bei Suche/Filter, „Ältere Monate“ lässt den aktuellen Monat offen. Facetten zählen mit Suche/Jahr/Archivfilter, ausgewählter Chip bestimmt die Liste. „Offen“ folgt aktiven Restansprüchen, „Versendet“/„Überfällig“ `effectiveStatus`. Eingeklappte Belege bleiben in Zählern enthalten. Tabellen-/Monatsköpfe sind sticky im begrenzten Tastatur-Scrollbereich; auch die Desktop-Detailkarte bleibt innerhalb der Fensterhöhe intern scrollbar.
-
-## Darstellung und Accessibility
-
-Die app-eigene Palette/Kurven orientieren sich an [Material 3 Expressive](https://m3.material.io/), ohne Android-Tokens zu kopieren. Fünf `surface-container`-Stufen trennen Flächen, `on-*` liefert passende Textfarbe, `outline` Grenzen und `outline-variant` dezente Trennung. Hell-`primary` ist `#1e5aa0`; Blau/Grün/Violett unterscheiden offen/bezahlt/Entwurf. Erfolg/Warnung/Fehler nutzen eigene Container; Status zusätzlich Icon/Text. `theme-color` folgt `surface`. Normale Textpaare erreichen mindestens 5,26:1 hell/5,38:1 dunkel, Theme-Icons über 3:1 in beiden Themes.
-Radien: 8/12/16/20/28/44 px/vollrund; Karten 20, Dialoge 28, Felder 16 px. Navigation/Suche/Buttons sind Pills, gedrückt/ausgewählt 16 px. Lokale Inter Variable: Hilfstext 12, Labels/Fließtext 14/15, Seitentitel 32–40 px. Menüs/Toasts/Theme-Thumb haben Schatten, Dialoge Scrim/getönte Fläche; kein `backdrop-filter`. Fokus 3 px, mobile Touchziele mindestens 44 px; Buttons S/M/L 40/48/56 px, S mobil 44 px. Eine Hauptaktion je Ansicht; leeres Dashboard bietet Einrichtung/„Person anlegen“.
-Das Bento nutzt zwölf Spalten, `--space-4` = 16 px: Offen 6 × 2 Reihen, Bezahlt/Entwürfe je 3, Personen 6; offene Liste 5 und Diagramm 7, gleich hoch. Bis 1180 px Hero/Personen 12, Bezahlt/Entwurf je 6; bis 860 px eine Spalte mit Bottom-Navigation. Formen Offen 44/44/44/14, Bezahlt 28/28/14/28, Entwurf 28/28/28/14 px; passende Primary/Secondary/Tertiary-Container, Personen im Warning-Container mit gestrichelter Trennung. Kreis-/Stern-Iconformen bleiben.
-Kennzahlen sind Inline-Size-Container mit `--chars` aus dem Endwert, Faktor 0,62 und `--metric-max` 76/44/32 px; Inter Gewicht 720, Laufweite −0,04 em, tabellarische Ziffern. Keine feste Mindestgröße; unsichtbarer Sizer hält Count-up-Geometrie einzeilig. Offene Zeilen zeigen Nummer/Empfänger/Lernende, Betrag, Fälligkeit, Ausstellungs-/Dauerzeile und dekorativen Fristbalken; ganzer Eintrag öffnet den Beleg. Diagrammplot mindestens 260 px, Balken relativ zum höchsten Monat, Zukunft gestrichelt, Beträge mit zwei Dezimalstellen ohne € sowie vollständig in Titel/sr-only-Tabelle; Durchschnitt als Chip/Linie. Horizontaler Tastatur-Scroll nur unter 480 px.
-Segmentierte Tonalflächen haben 2 px Abstand; Rechnungsliste bleibt Tabelle. Native Selects bleiben ohne Fokus-Translation, damit ihr Popup-Anker nicht fehlerhaft neu zeichnet; Optionen erben aufgelöstes `color-scheme` und Theme-Flächenfarbe.
-
-## Theme-Bewegung, Seiten und Rückgängig
-
-Topbar-Theme: drei 44 × 44-px-Radios, 132 px Innenbreite, 4 px Padding/1 px Rand; Thumb 44 px, `primary-container`, `primary`-Rand, Schatten `0 1px 2px rgb(0 0 0 / .12)`, Position 0/44/88 px. Aktive/inaktive Icons verwenden passende On-/Container-Paare. Native Namen Hell/System/Dunkel, Roving-Tabindex, zyklische Pfeile/Home/End bleiben; kein doppelter Live-Status.
-Aufgelöster Farbwechsel nutzt `document.startViewTransition`: neuer Root-Kreis ab Thumb-/Kartenmitte bis entfernteste Ecke, altes Bild ohne Animation darunter. Karten-Pointerursprung wird bei `pointerdown` vor möglichem Fokus-Scroll gemessen, Tastatur am Label; fehlender Ursprung fällt auf Thumb-Mitte zurück. `data-transition="theme"`/Reveal-Variablen werden aufgeräumt. Gleiche Farben bewegen nur den Schalter; OS-Wechsel/fehlende API nutzen 250-ms-`theme-changing` außerhalb des Papiers. Shell-Effekt erzeugt keinen zweiten Fade bei gleicher Farbe.
-`styles.css` bündelt 140/220/320-ms-Dauern, `motion-fade`/`rise`/`scale`/`stagger` und `--stagger-index`. `ease-spatial` nutzt `linear()` mit maximal 8 % Überschwingen, Effekte bleiben monoton, jeweils Bezier-Fallback. `spring-spatial-fast`/`spring-spatial` ergänzen räumliche Federn: 350 ms für Thumb/Icons, 570 ms für Reveal. Bewegung nutzt Transform/Deckkraft, Reveal `clip-path`; Ausnahme ist Thumb-Squash mit unabhängiger `scale`/`border-radius` (1/50 % → 1.28 × .85/16 px bei 35 % → 1/50 %). Icon-Rotation/Skalierung sind unabhängig; Farbe nur im Themewechsel. Nur tatsächliches `saving` pulsiert dauerhaft.
-`useReducedMotion` vereint bestätigtes `html.reduce-motion` und Medienabfrage: Dauern exakt 0 ms, keine Staffelverzögerung, Reveal/Squash/Overlay-Schatten aus. `useMotionPresence` hält einen ausgehenden Dialog/Scrim/Toast bis CSS-Dauer, mit Timer-Fallback; Wiederöffnen räumt Timer/Listener auf, reduziert entfällt Wartezeit. Modal-Fokusfalle/Stack/Rückgabefokus bleiben bis Entfernung, Exit-Aktionen sind inert. ConfirmDialog/ImportReview nutzen dieselbe Grenze. Einfache Modal-Toasts lassen darunterliegende Aktionen durch, Schließen bleibt erreichbar; Undo behält Hover-Fläche.
-Seitenwechsel animieren nur Deckkraft des bestehenden `main`, ohne zweiten Baum oder Formular-Remount. `usePageEntrance` läuft einmal pro erstem Mount/sichtbarem Einstellungsbesuch; erster Daten-/Filterwechsel stoppt vor Paint. Karten, bis acht offene Zeilen, Rechnung-/Personenlisten staffeln; spätere Suche/Filter/Speichern nicht. Sidebar/mobile Navigation haben Aktiv-Indikatoren. Fehler-/Alert-/Validierungstexte bleiben ohne neue Animation; fehlerhafte Eintrittsbereiche verlieren die Einblendung.
-`DashboardNumber` zählt 750 ms in ganzen Cent/Personen mit sofort zugänglichem Endwert. `countUp.ts`/`useCountUp` nutzen verstrichene Zeit; Änderung/reduzierte Bewegung endet sofort, Unmount/StrictMode räumt Frames auf. Jahreswechsel wiederholt Monatsbalken-`scaleY` ab unten. `useDetailMotion` überblendet nur mit stummer inerter ID-freier Kopie; genau ein bedienbarer Bereich. Statuschips/native Aufklappbereiche nutzen Deckkraft, ImportReview/StorageRecovery nur Aktionsbereiche. Editoränderungen sind sofort im Formular; nur ausdrücklich gelöschte Positionen erzeugen absolute inerte Exit-Kopien/kurze Zeilenverschiebung, aufgeräumt bei nächstem Wechsel, Druck, Unmount oder Dauerende. Kein permanentes `will-change`, keine Render-Schleife nach Count-up.
-
-`undo.ts` erfasst im Commit-Producer Entität/Listenposition und nur geänderte Zuordnungen oder Archivflag. `undoChangeState` prüft Verweise, Berechtigungen und erwartete Felder atomar; finalisierte/fehlende Entwürfe oder Konflikte verhindern Umkehr. Andere Felder/Zähler/Zahlungen bleiben erhalten; Kennung wird gleich eingesetzt, `nextStudentCodeIndex` nicht zurückgedreht, historische Lücken nicht mit heutigen Daten gefüllt. Undo durchläuft neuen `commit` mit Validierung/Originalschutz, auch in Demo. Zusammengehörige Audit-Tokens/IDs werden am Übergang einmal bestätigt; Replay wird abgelehnt. Archiv-Undo verlangt jüngste passende Archivänderung. Die UI beansprucht die Aktion einmal synchron. Restore/Reset/Moduswechsel räumen die Sitzung auf.
-`useToasts` zeigt höchstens drei Meldungen; Timer normal 4200 ms, Undo 10 000 ms, Hover/Fokus unabhängige Pausengründe. Klick prüft Ablauf erneut; Bewegungsabschaltung verbirgt den linearen `scaleX`-Fristbalken, ändert aber nicht die Frist. Exit stoppt Timer und macht inert; bei belegten Plätzen startet die neue Frist erst nach Freiwerden. Stabiler Portalhost wechselt ohne Timer-/Fokusreset zwischen App und Modal-Fokusbereich, außerhalb des inerten Hintergrunds.
-
-## Migration und ausdrücklich erlaubte Feldbereinigung
-
-`inspectImport` unterstützt Schemas 2–15 über begrenzte Adapter; Vorschau schreibt nichts. `StorageSession.restore` prüft Originale, Historie und Kennungen vor Bestätigung. Fehler/unlesbare verdächtige Nebenstrukturen lassen Ausgangsschlüssel unverändert. Alte Tabs schließen und externe Sicherungen behalten; Rückkehr zu altem Code auf dem umgestellten Profil ist kein unterstützter Rückweg.
-
-Der Schutz erlaubt ausdrücklich folgende Löschungen auch in Belegversionen, Konfliktnachweisen und internen Wiederherstellungskopien:
-
-| Entfernte Daten | Adapter und Tests |
+| Schlüssel | Inhalt |
 | --- | --- |
-| `invoiceProfile`, `taxIdentifier`, `invoiceKind`, `taxPresentation`, `taxOutput` | `legacyTaxFields.ts`, `recoveryTaxCleanup.ts`; `private-invoices.test.ts` |
-| `Guardian.iban`, `Guardian.paymentNote`, `Student.note`, alte separate Namensfelder | `legacyContactsRecipients.ts`, `recoveryContactCleanup.ts`; `p05-contacts-recipients.test.ts` |
-| `introText`, `legalText`, `defaultLegalText`, `outputLegalText` | `legacyInvoiceTexts.ts`; `p09-invoice-texts.test.ts` |
+| `riffrechnung-state-v5` | Bestätigter Stand mit Bestands-ID, Revision, Commit-ID, Abstammung und Daten |
+| `riffrechnung-state-v5-previous` | Vorheriger validierter Speicherumschlag |
+| `riffrechnung-v5-last-export-at` | Zeitpunkt des letzten lokalen Exports |
+| `riffrechnung-v5-theme-hint` | Bestätigter Anzeigehinweis für den ersten Paint |
 
-Übernahme bereinigt Hauptbestand, Vorgänger-/Legacy-Schlüssel und Archive. Tests prüfen Reload, normalen/Migrations-/Archivexport und unveränderten Ausgang bei Schreibfehlern. Ausstellerkonto, Beträge, Nummern, Empfänger, Leistungsdaten, Zahlungsnachweise und `freeText` bleiben erhalten; freie Texte werden nicht durchsucht/umgeschrieben. Aktuelle Daten/Exporte lehnen entfernte Schlüssel ab. Historische `separate`-Belege benötigen Altentwurfs-/Korrektur-/Klärungswege (`historicalSplit.ts`, Altvalidatoren, Gold-Fixturen), keine neue Aufteilungsfunktion. Migrierte Arbeitsdaten enthalten weder Duo-Gruppen noch Nummernmuster.
+Fehlt der Hauptschlüssel, startet ein leerer Stand mit den Standardeinstellungen. Frühere Generationen behalten ihre eigenen Schlüssel. Der Bestands- und Resetpfad greift ausschließlich auf die neue Generation zu. Der Theme-Hinweis ist ein Cache für `light`, `system` oder `dark`. Nach dem Laden gilt der bestätigte Bestandswert.
 
-## Bekannte Bereinigungslücken
+`StorageSession` führt Schreibvorgänge über ihre Queue und den originweiten Web Lock `riffrechnung-write-v5` aus. Sie vergleicht die gelesenen Speicherbytes vor dem Schreiben, validiert den Zielstand und schützt bekannte Originale, Nummernreservierungen, Kennungen und Zahlungen. Schlägt ein Mehrschlüssel-Write fehl, setzt der Batch vorher geänderte Schlüssel zurück. Ein unterlegener Tab kann nach Reload mit dem bestätigten Stand weiterarbeiten. Ohne Web Locks stehen Lesen und Export zur Verfügung. Die Demo verwendet nur den Speicher der Sitzung.
 
-Zwei Altpfade erfüllen „keine dauerhaften Kopien abgeschaffter Felder“ noch nicht:
+`importState.ts` prüft native Sicherungen und lokale Umschläge. `ImportReview` zeigt Dateiname, Umfang und bei einem Umschlag die Revision. Die Vorschau ist lesend. Erst die ausdrückliche Bestätigung ruft den Restore innerhalb derselben Lock- und Validierungsgrenze auf. Der Restore bewahrt Originale, Zahlungsnachweise, Nummernreservierungen und höhere Zähler. Widersprüchliche Originale oder Kennungen führen zur Ablehnung. Der Import in ein frisches Profil stellt die Nutzdaten vollständig wieder her und protokolliert die Übernahme im Speicherumschlag.
 
-- Schema-8/9-`duoGroups` bleibt in `importState.ts` als `report.changes[].before`; `storage.ts` archiviert zusätzlich Eingangsrohdaten, `cleanRecoveryFields` entfernt die Gruppe nicht. Migrationsbericht/Archiv können sie exportieren; `tests/duo.test.ts` erwartet diesen Erhalt.
-- `legacyInvoiceNumbering.ts` entfernt `numberPattern`/`resetNumberAnnually` aus Einstellungen, bewahrt Werte aber in Migrationsberichten; interne Rohkopien bleiben unbereinigt und exportierbar.
+Bei beschädigten Daten ist die Schreibgrenze gesperrt, bis eine Wiederherstellung bestätigt wurde. Rohdaten bleiben exportierbar. Der validierte Vorgänger schützt bei einer Wiederherstellung die bekannten Originale und Nummernstände. Ein Umschlag einer neueren Generation bleibt schreibgeschützt. Der bestätigte Vollreset entfernt die Schlüssel dieser Generation und der nächste Schreibvorgang erhält eine neue Bestands-ID. Die historischen Konverter, Berichte und Archivexporte wurden entfernt. Browserdaten und Backup-Dateien liegen im Klartext vor.
 
-Normale aktuelle JSON-Backups enthalten diese Felder nicht. Alte IndexedDB-Datei-Handles bleiben gemäß P04 unbenutzt, ohne Lesen/Schreiben durch die App (`tests/browser/storage.spec.ts`). Die Dokumentationsbereinigung behebt diese Fachlücken nicht durch eine Migration.
+## Rechnung, Kopie und Zahlung
 
-## Aktueller Prüfweg
+`commands.ts` verarbeitet UI-Aktionen und verwendet die Fachregeln aus `invoiceActions.ts` und `invoiceRules.ts`. `StorageSession` speichert nur bestätigte Zustände. `selectInvoice` projiziert dieselben gesicherten Belegdaten für Ansicht, Zahlungsstand und Druck. `DocumentVersion` hält Inhalt, Ausgabe-Snapshot, Zeitraum und Centbeträge. `safety.ts` prüft Originale und fortgeschriebene Nachweise an jeder normalen Schreibgrenze.
 
-Lokale Entwicklung: `npm run dev`; gebautes Ergebnis: `npm run preview`. Gates aus Paket, Quality-Workflow und Playwright-Konfigurationen:
+- `invoiceStudents.ts` hält bearbeitbare Positionen bei einer Änderung der Lernendenauswahl. Eindeutige Ersatzpersonen übernehmen betroffene Positionen. Mehrdeutige Fälle brauchen eine ausdrückliche Zuordnung. Gemeinsame Empfänger müssen für sämtliche ausgewählten Lernenden berechtigt sein.
+- `invoiceNumbering.ts` verwaltet den jährlichen Zähler pro Person oder Kombination. Kennungen sind stabil. `a+b` ist eine Kombination, `ab` eine Kennung. Die Nummer entsteht beim Finalisieren.
+- `money.ts` rechnet mit ganzen Cent und rundet jede neue Position kaufmännisch. Finale Beträge verwenden den gesicherten Ausgabewert. Korrekturen erhalten neue Dokumentversionen und Nummern. Ein Korrekturentwurf lässt den aktiven Originalanspruch bestehen.
+- Offene Restbeträge folgen den Zahlungszuordnungen. Zuordnungen innerhalb einer Korrekturbeziehung und Berichtigungen des Zahlungstags sind ausdrücklich möglich. Zahlungseingang, Erfassungszeit und Zuordnungsverlauf bleiben erhalten.
+
+`prepareInvoicePeriod` und `prepareInvoiceCopy` verwenden den gleichen Kopierentwurf mit neuen Positions-IDs und ohne Nummer, Zahlung oder Korrekturverknüpfung. Die normale Kopie behält ihre bisherige kalendarische Verschiebung. `invoicePeriod.ts` berechnet den Zielzeitraum stets aus der eingefrorenen Vorlage. Der erste Leistungsmonat bestimmt den Bezugspunkt, der Monat nach dem letzten Leistungsmonat den Vorschlag. Bei fehlendem Leistungsmonat dient das Rechnungsdatum als Bezugspunkt. `calendar.ts` rechnet gregorianisch mit Kalendertagen. Der n-te Wochentag bleibt bei `Std.` erhalten. Übrige Einheiten werden kalenderbezogen verschoben. Fehlende Positionsdaten und ein nicht vorhandener fünfter Wochentag sperren Speichern und Finalisieren bis zur Entscheidung.
+
+Der Editor zeigt zusätzliche passende Termine und nutzt dabei Beschreibung, Lernenden-/Solo-/Duo-Zuordnung, Einheit, Menge und Preis der Ausgangsposition. Bei wöchentlich identischen Positionen wird der zusätzliche Termin vorgeschlagen. Änderungen eines bereits bearbeiteten Zielmonats verlangen die Bestätigung im Editor. Abbruch erzeugt keinen Schreibvorgang.
+
+## Desktop, Dashboard und Undo
+
+`WorkspaceShell` hält eine Hauptnavigation. Schmale Fenster benutzen dieselben Bedienelemente. `Invoices` gruppiert nach Rechnungsdatum und hält Suche, Jahr, Monat, Status und Listen-Scrollposition bei der normalen Rückkehr. `InvoiceDetail` bündelt Fortschreiben, Druck, Zahlung und Verlauf. `InvoiceItemRow` zeigt Leistungsdatum und Wochentag, Menge, Preis, Betrag und Zuordnung. Kontaktangaben und optionale Inhalte teilen sich die Aufklapp-Komponente. Vorhandene Inhalte und Fehler öffnen sie zunächst.
+
+`dashboardStats` summiert aktive, nicht archivierte Restforderungen. Fälligkeit und der offene Rest bestimmen Überfälligkeit. Beide Kennzahlen öffnen die Rechnungsliste mit passendem Status und geben den Fokus an diesen Filter. `paid.currentMonth` enthält bestätigte Zahlungseingänge des laufenden lokalen Monats. `monthly` enthält die Monatsreihe des gewählten Diagrammjahrs. Zahlungen werden je Datensatz gezählt, unabhängig von Zuordnungswechseln. Unbestätigte Tage erscheinen separat. Aktive Selbstzahler zählen zusammen mit den übrigen aktiven Lernenden.
+
+Theme, Auswahl und Tastendruck verwenden kurze CSS-Rückmeldung. Die zuletzt bestätigte Auswahl bestimmt den Start nach Reload. `useMotionPresence` hält den abgehenden Dialog bis zum Ende seiner CSS-Rückmeldung oder Timeout und schützt Fokusfalle, Escape und Rückgabefokus. Reduzierte Bewegung beendet den Übergang sofort. Die Druckfläche ist von diesen Regeln unabhängig.
+
+`undo.ts` prüft die erwarteten Felder und Berechtigungen atomar. Spätere unabhängige Änderungen bleiben bestehen. Die Undo-Meldung läuft zehn Sekunden mit separaten Hover- und Fokuspausen. Ein zweiter Aufruf desselben Undo-Pakets wird abgelehnt. Restore, Reset und Moduswechsel beenden alte Undo-Aktionen.
+
+## A4-Ausgabe
+
+`InvoicePrint` nutzt helle Druck-Tokens und eine native Tabelle, die den Tabellenkopf wiederholt und Positionszeilen zusammenhält. Monatsflächen folgen dem Leistungsdatum. Mehrere Monate erhalten Zwischensummen. Zeilen ohne gültiges Datum bilden die letzte Gruppe. Bei nicht sicher zerlegbaren Ausgabebeträgen bleibt die Originalreihenfolge mit den gesicherten Beträgen erhalten. Summe, Privatrechnungshinweis und Zahlteil bilden einen Block. Seitenränder enthalten Referenz und Seitenzahl. Beide Empfänger erhalten ihre jeweilige im Beleg erfasste Anschrift. GiroCode und Kontoangaben stammen aus den gesicherten Belegdaten.
+
+`useInvoicePrint` bindet Ergebnisse für Schrift und QR an den konkreten Druckauftrag. Ein QR-Fehler ermöglicht nach Bestätigung denselben Druckauftrag ohne Code. Die Aktion öffnet den Browserdruck und stellt danach Titel und Druckwurzel zurück. PDF-Prüfungen vergleichen Text, Layout und Raster sowie GiroCode unter Hell/Dunkel und beiden Bewegungspräferenzen. Die automatisierte PDF-Erzeugung verwendet Chromium.
+
+## Lokale Prüfung und CI
+
+Python 3 stellt die Decimal-Referenz bereit. Installiere Poppler mit `pdfinfo`, `pdftotext` und `pdftoppm` im Pfad. Auf Ubuntu stellt `poppler-utils` diese Programme bereit.
 
 ```sh
 npm ci
-npm run lint
-npm run format:check
-npm run typecheck
-npm test
-npm run build
 npx playwright install --with-deps chromium firefox webkit
+npm run typecheck
+npm run lint
+npm test
+npm run format:check
+npm run build
 npm run test:smoke
-# Ubuntu/Debian: pdftotext und PDF-Rasterung bereitstellen.
-sudo apt-get install -y poppler-utils
-npm run test:browser
-npm run test:migrations
-npm audit --json
-npm audit --omit=dev --audit-level=high
+RIFF_REDUCED_MOTION=reduce npm run test:browser
+RIFF_REDUCED_MOTION=no-preference npm run test:browser
 ```
 
-CI verwendet Node 22 auf Ubuntu 24.04, Matrix `RIFF_REDUCED_MOTION=reduce`/`no-preference`, drei isolierte Browserworker (lokal einer), Quality-Limit 15 Minuten. `npm run typecheck` wird ausdrücklich zusätzlich zu `npm run build` ausgeführt; Build nutzt `tsc -b && vite build` einschließlich App/Node/Tests. `npm test` bündelt `tests/*.test.ts` über `scripts/bundle-tests.mjs` für `node --test`, einschließlich schneller Altformatfälle. Pages ruft Quality auf `main` auf und deployt nur nach Erfolg; Deploy hat separat zehn Minuten. Der bestehende APT-Workaround bleibt Teil der CI.
-`test:smoke` prüft den gebauten Stand über Vite Preview in Chromium. Das CI-Audit-Gate gilt für Produktionsabhängigkeiten ab Schweregrad „high“; der vollständige Auditbericht wird zusätzlich nicht blockierend gespeichert. Prettier prüft die konfigurierten Quellen mit Ausnahmen in `.prettierignore`.
-`test:browser`: Chromium-Hauptlauf/PDF, dunkle Accessibility, Theme/Motion/Seitenbewegung in Firefox/Linux-WebKit, drei JSON-Fallbackfälle je Engine. `test:migrations` baut separat den echten Commit `ba7857fd9180fa392c42a0235643e478e5077ee5` und prüft zwei historische Browserfälle unter gleicher Origin; benötigt Git-Historie oder erreichbares `origin`, Vite/Playwright. Temporäre Altcode-Pfade werden aufgeräumt.
-Ergebnisse: `test-results/browser-results.json`, `migration-results.json`, synthetische PDFs/Bilder/Fehlerkontext. Artefakte `browser-evidence-reduce`/`browser-evidence-no-preference` werden sieben Tage aufbewahrt. Browserprüfungen warten auf geschlossene Dialoge/Theme-Ende/ruhende Geometrie; Undo beendet dekorative Exits ohne Geschäftsuhrsprung. Fehlerreporter schreibt Assertions sofort ins Log.
-`use-count-up.test.ts`/`page-motion.spec.ts` prüfen Lebensdauer, Endwerte, Eintritte, Filter, Detail-Fokus und Editor; sechsfache Chromium-CPU-Drosselung ersetzt keinen realen Hardwarebenchmark. `undo.test.ts`/`browser/undo.spec.ts` prüfen Konflikte/Replay und exakte Fristen. Accessibility prüft u. a. Desktop-Detailfooter/Fokusrückgabe bei 1280 × 720 in beiden Themes. `design-evidence.spec.ts` erzeugt 24 Screenshots (Dashboard/Liste/Editor/Einstellungen, 1440/1024/390 px, Hell/Dunkel); `expressive-workspace.spec.ts` prüft Reset, Monatsgruppen, Facetten, Sticky-Köpfe und native Select-Anker bei 1440/390 px.
-`release-compatibility.test.ts` verwendet die eingefrorene synthetische `tests/fixtures/schema15-1.1.3.json` aus `750ff71faeb72571a8e6558d6634e8b2e7f2c052` (Demo-Stichtag 2025-02-10, 14 Rechnungen/neun Belegversionen/sieben Zahlungen). Restore/Export/Reload müssen Daten ohne Migration identisch erhalten, einschließlich Format/Speicherumschlag 4; Export fügt keine Versionsfelder hinzu.
-`print.spec.ts` prüft Monatsgruppen, ungültige Daten, Legacy-Beträge und mehrseitige Belege. AP8 vergleicht je unveränderter Rechnung Hell/Dunkel × normale/reduzierte Bewegung: gerasterte Seiten-SHA-256, Text und GiroCode stimmen mit der hellen Referenz desselben Laufs überein, Papier bleibt auch während `theme-changing` ohne Bewegung. Vor Ausgabe erst Screen-Media für Bewegung, dann Print-Media für Root-Farbe/PDF. Diese Vergleiche sind keine dauerhaften Layout-Referenzbilder. Weitere Druckfälle starten frisch; P11/P12 prüfen Anschriften, lange Hinweise, eingefrorene Konten und QR-Fallback.
+`npm run dev` startet die Entwicklungsansicht. `npm run preview` öffnet den gebauten Stand. Die Entwicklungssuite nutzt Port 4173 (`RIFF_TEST_PORT`), der Produktions-Smoke Port 4174 (`RIFF_SMOKE_PORT`). Beide starten eigene Localhost-Server. Browserprofile enthalten ausschließlich synthetische Testdaten.
+
+`test:smoke` prüft den normalen Einstieg aus `dist`. Der Test legt Personen an, finalisiert Solo und Duo, erzeugt A4-PDFs, speichert einen veränderten Folgeentwurf und prüft ihn nach Reload. Er exportiert die Sicherung und übernimmt sie nach Vorschau in einem leeren Profil. Dort vergleicht er Belege, Zahlungen und Einstellungen und finalisiert die nächste Nummer. `test:browser` ergänzt Chromium-Fach- und PDF-Fälle, helle/dunkle Accessibility und Theme-, Bewegungs- und Fallback-Fälle in Chromium, Firefox und WebKit. `design-evidence.spec.ts` erfasst 1440 × 900 und 1920 × 1080 sowie ein kleineres Fenster in Hell und Dunkel.
+
+Die Quality-Matrix prüft `reduce` und `no-preference` auf Ubuntu mit Node 22 und behält synthetische Ergebnisse für sieben Tage unter `test-results`. Der Smoke-Lauf schreibt `smoke-results.json` und `smoke/`, die Entwicklungssuite `browser-results.json` und `browser/`. Pages verwendet weiterhin den wiederverwendbaren Quality-Job als Voraussetzung. Die Release-Historie dokumentiert frühere Prüfpfade.
 
 ## Manuelle Prüfung
 
-Automatisierte PDF-Prüfungen in Chromium nehmen native Druckdialoge, physische Ausdrucke, Firefox-/Safari-PDF, Banking-Scans oder eigene Altbestände nicht ab. Für eine Produktfreigabe zusätzlich prüfen; diese Liste behauptet keine erfolgte Abnahme:
-
-- Ein-/Mehrmonatsrechnung, mehrseitigen langen Hinweis, Entwurf und historischen flachen Fallback drucken/PDF speichern, auch in Firefox/Safari. Beträge, Zwischensummen, beide Anschriften, Kopf, Endsumme, GiroCode und Ränder prüfen; Graustufen/Hintergrundgrafiken berücksichtigen.
-- GiroCode in eigener Banking-App scannen; Konto, Centbetrag und Nummer vor Überweisung vergleichen.
-- Hell/System/Dunkel oben/in Einstellungen mit ungespeicherten Werten, Reload/Gerätepräferenz und reduzierter Bewegung wechseln; danach drucken.
-- Tastaturfokus in Dashboard/Jahreswahl/Theme/Dialogen mobil etwa 390 px und Desktop prüfen. Native Selects mit Maus, Pfeilen, Enter, Escape und Buchstabensuche im betroffenen Browser öffnen.
-- Entwurf/Person löschen und per Tastatur rückgängig machen, Hover-/Fokuspausen, Ablauf und offenen Dialog prüfen; Originale archivieren/zurückholen.
-- Dashboard gegen Banktage prüfen: Teilzahlung, unbekannter Tag, Korrekturentwurf/finale Korrektur, archivierter Beleg; Jahreswahl verändert offene Beträge nicht.
-- Gespeicherten Bestand exportieren; geschützte eigene 1.1.3-Sicherung in separatem Profil mit Vorschau/Bestätigung importieren und erneut exportieren/importieren. Namen, Nummern, Beträge, Originale und Zahlungen vergleichen; produktive Sitzung vorher schließen.
+Rechnungsliste und Editor bei 1440 × 900 und 1920 × 1080 mit langen Namen, fünfstelligen Beträgen, Fokus und beiden Farbschemata ansehen. Im PDF mindestens einen kurzen Beleg und Anfang, Mitte und Ende eines Mehrseitenbelegs kontrollieren. Für eine Druckerfreigabe den verwendeten Browserdruckdialog und Papierausdruck separat prüfen.

@@ -1,11 +1,12 @@
-import { normalizeLegacyRecipients } from '../src/lib/legacyContactsRecipients'
-import { legacyFixture } from './documentFixtures'
+import { documentDraft, documentFamily } from './documentFixtures'
+import { prepareInvoicePeriod } from '../src/lib/commands'
+import { previewInvoicePeriod } from '../src/lib/invoicePeriod'
+import { invoiceTotalCents } from '../src/lib/money'
+
 import { seedState, sharedLock } from './storageHarness'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import type { AppState, Invoice, InvoiceDraft } from '../src/types'
+import type { AppState, InvoiceDraft } from '../src/types'
 import { emptyState } from '../src/lib/defaults'
 import {
   prepareInvoiceCopy,
@@ -17,7 +18,7 @@ import {
 } from '../src/lib/commands'
 import { changeInvoiceStatus, invoiceDraftErrors, saveInvoiceDraft } from '../src/lib/invoiceActions'
 import { copyItemsWithFreshIds } from '../src/lib/identities'
-import { inspectImport, inspectImportBytes, serializeMigrationReport } from '../src/lib/importState'
+import { inspectImport, inspectImportBytes } from '../src/lib/importState'
 import { mailboxError } from '../src/lib/mailbox'
 import { requireSuccess } from '../src/lib/result'
 import { applyStandardRateInput, parseStandardRate } from '../src/lib/settings'
@@ -40,7 +41,6 @@ import {
 import { createLessonItem } from '../src/lib/invoiceDrafts'
 import { invoiceTotal } from '../src/lib/money'
 import { nextInvoiceAllocation } from '../src/lib/invoiceNumbering'
-import { ImportReviewContent } from '../src/views/ImportReview'
 
 const at = '2026-09-06T12:00:00.000Z'
 
@@ -136,52 +136,6 @@ function roundTrip(state: AppState): AppState {
   return loaded.state
 }
 
-function legacyCopies(count: number, finalized: boolean) {
-  const state = family(count)
-  const candidate = draft(state)
-  candidate.items[0].unitPrice = 0.67
-  candidate.items[0].quantity = 1.5
-  const saved = saveInvoiceDraft(state, candidate, finalized, at).invoices[0]
-  state.invoices = state.guardians.map(
-    (guardian, index): Invoice => ({
-      ...structuredClone(saved),
-      id: `old-copy-${index}`,
-      recipients: [guardian.id].map((id) => ({ type: 'guardian' as const, id })),
-      recipientStrategy: 'separate',
-      number: finalized ? `2026-a-${String(index + 1).padStart(4, '0')}` : null,
-      sequence: finalized ? index + 1 : null,
-      ...(saved.snapshot
-        ? {
-            snapshot: {
-              ...structuredClone(saved.snapshot),
-              recipients: [{ id: guardian.id, name: guardian.name, email: guardian.email, ...guardian.address }].map(
-                (person) => ({ ...person, type: 'guardian' as const }),
-              ),
-            },
-          }
-        : {}),
-    }),
-  )
-  state.counters = { '2026:a': count + 1 }
-  state.voidedInvoiceNumbers = [
-    {
-      number: '2026-a-0099',
-      sequence: 99,
-      year: 2026,
-      invoiceDate: '2026-08-15',
-      deletedAt: at,
-      reason: 'deleted',
-      amount: 30,
-      recipient: 'Testperson',
-    },
-  ]
-  return { ...legacyFixture(state), schemaVersion: 2 }
-}
-
-function legacyRaw(data: unknown, app = 'riffrechnung'): string {
-  return '\uFEFF  ' + JSON.stringify({ app, exportedAt: at, schemaVersion: 2, data }, null, 2) + '\r\n'
-}
-
 test('P02: unvollständiger Entwurf bleibt nach Erzeugen, Export–Import und Reload gültig', async () =>
   withStorage(() => {
     const initial = emptyState()
@@ -270,187 +224,6 @@ test('P02: gemeinsame ID-Funktion erkennt Generatorfehler und Kollisionen auch f
   assert.throws(() => copyItemsWithFreshIds(items, new Set(), () => 'original-item'), /keine eindeutige Identität/)
   assert.throws(() => copyItemsWithFreshIds(items, new Set(), () => ''), /ungültige Identität/)
   assert.throws(() => createLessonItem('s0', '2026-09-01', family().settings, ''), /gültige Positions/)
-})
-
-for (const count of [2, 3])
-  for (const finalized of [false, true])
-    test(`P02: ${count} bekannte ${finalized ? 'finalisierte' : 'Entwurfs-'}Empfängerkopien werden verlustfrei und idempotent repariert`, async () =>
-      withStorage(async (entries) => {
-        const legacy = legacyCopies(count, finalized)
-        const before = structuredClone(legacy)
-        const raw = legacyRaw(legacy)
-        entries.set(STORAGE_KEY, raw)
-        const loaded = loadState()
-        assert.equal(loaded.status, 'recovery')
-        assert.equal(entries.get(STORAGE_KEY), raw)
-        const preview = requireSuccess(inspectImportBytes(new TextEncoder().encode(raw)))
-        assert.equal(preview.rawData, raw)
-        assert.equal(preview.report?.version, 1)
-        assert.equal(preview.report?.idMappings.length, count - 1)
-        assert.deepEqual(preview.state.invoices.map(invoiceTotal), before.invoices.map(invoiceTotal))
-        assert.deepEqual(
-          preview.state.invoices.map((invoice) => invoice.number),
-          before.invoices.map((invoice) => invoice.number),
-        )
-        assert.deepEqual(
-          preview.state.invoices.map((invoice) => invoice.snapshot),
-          normalizeLegacyRecipients(before).invoices.map((invoice) => invoice.snapshot),
-        )
-        for (const [key, count] of Object.entries(before.counters)) assert.ok(preview.state.counters[key] >= count)
-        assert.equal(
-          preview.state.counters['2026:a'],
-          100,
-          'Reservierte Folge 99 setzt auch einen zu niedrigen Altzähler sicher fort',
-        )
-        assert.deepEqual(preview.state.voidedInvoiceNumbers, before.voidedInvoiceNumbers)
-        preview.state.invoices.forEach((invoice, index) =>
-          assert.deepEqual(
-            {
-              ...invoice,
-              versionId: undefined,
-              items: invoice.items.map((item, itemIndex) => ({
-                ...item,
-                id: before.invoices[index].items[itemIndex].id,
-              })),
-            },
-            { ...normalizeLegacyRecipients(before).invoices[index], versionId: undefined },
-          ),
-        )
-        assert.deepEqual(legacy, before)
-        const report = JSON.parse(serializeMigrationReport(preview))
-        assert.deepEqual(report.data, preview.state)
-        assert.equal(report.originalUtf8, undefined)
-        assert.deepEqual(
-          requireSuccess(inspectImport(raw)),
-          preview,
-          'deterministische Wiederholung am gleichen Altbestand',
-        )
-        const again = requireSuccess(inspectImport(serializeBackup(preview.state)))
-        assert.equal(again.report, null)
-        assert.deepEqual(again.state, preview.state)
-        const recoverySession = new StorageSession({ lock: sharedLock() })
-        await assert.rejects(
-          recoverySession.change(() => preview.state),
-          /Rohdaten/,
-        )
-        assert.equal(entries.get(STORAGE_KEY), raw)
-        // Package 03: confirmed repair now traverses the production write service.
-        assert.deepEqual(await recoverySession.restore(raw), preview.state)
-        const archive = JSON.parse(JSON.parse(recoverySession.exportRecoveryArchive()).recoveries[0].raw)
-        assert.equal(archive.previousRaw, raw)
-        assert.equal(archive.sourceRaw, raw)
-        assert.deepEqual(archive.report, preview.report)
-        const reloaded = new StorageSession({ lock: sharedLock() })
-        assert.deepEqual(reloaded.state, preview.state)
-        assert.equal(requireSuccess(inspectImport(reloaded.export())).report, null)
-        await reloaded.restore(raw)
-        assert.deepEqual(reloaded.state, preview.state, 'erneute bestätigte Übernahme repariert keine weiteren IDs')
-        assert.equal(reloaded.revision?.revision, 2)
-        // Only the synthetic destination is cleared, modeling an empty browser profile.
-        entries.clear()
-        const destination = new StorageSession({ lock: sharedLock() })
-        roundTrip(await destination.restore(serializeBackup(again.state)))
-      }))
-
-test('P02: Reparatur verweigert unklare Herkunft, lokale Kollisionen und andere Schäden', () => {
-  const mutations: Array<(data: ReturnType<typeof legacyCopies>) => void> = [
-    (data) => {
-      data.invoices[1].items[0].unitPrice = -1
-    },
-    (data) => {
-      data.settings.privateRate = -1
-    },
-    (data) => {
-      data.invoices[1].items[0].unitPrice = 17
-    },
-    (data) => {
-      data.invoices[1].createdAt = '2026-09-07T12:00:00.000Z'
-    },
-    (data) => {
-      data.invoices[1].recipientStrategy = 'joint'
-    },
-    (data) => {
-      data.invoices[1].guardianIds = ['g0']
-    },
-    (data) => {
-      data.invoices[1].studentIds = ['missing']
-    },
-    (data) => {
-      data.invoices[1].items.push(structuredClone(data.invoices[1].items[0]))
-    },
-    (data) => {
-      Object.assign(data.invoices[1], { itemReferences: ['original-item'] })
-    },
-    (data) => {
-      data.invoices[1].number = data.invoices[0].number
-    },
-    (data) => {
-      data.guardians[0].email = 'a@example.org\r\nbcc:b@example.org'
-    },
-  ]
-  for (const mutate of mutations) {
-    const data = legacyCopies(2, true)
-    mutate(data)
-    const raw = legacyRaw(data)
-    assert.equal(inspectImport(raw).ok, false, raw)
-    assert.equal(legacyRaw(data), raw)
-  }
-  assert.equal(inspectImport(legacyRaw(legacyCopies(2, true), 'fremde-app')).ok, false)
-  const future = { ...legacyCopies(2, true), schemaVersion: 99 }
-  assert.equal(inspectImport(JSON.stringify(future)).ok, false)
-  assert.equal(
-    inspectImport(
-      JSON.stringify({ app: 'riffrechnung', exportedAt: at, schemaVersion: 2, data: { ...future, schemaVersion: 3 } }),
-    ).ok,
-    false,
-  )
-  assert.equal(inspectImportBytes(Uint8Array.from([0xc3, 0x28])).ok, false)
-})
-
-test('P02: Reparatur wählt kollisionsfreie IDs und berührt Snapshot-Referenzbereiche nicht', () => {
-  const data = legacyCopies(3, true)
-  const unrelated = {
-    ...structuredClone(data.invoices[0]),
-    id: 'unrelated',
-    number: '2026-a-0100',
-    sequence: 100,
-    items: [{ ...data.invoices[0].items[0], id: 'item-v3-1-0' }],
-  }
-  data.invoices.push(unrelated)
-  const preview = requireSuccess(inspectImport(legacyRaw(data)))
-  assert.equal(preview.state.invoices[1].items[0].id, 'item-v3-1-0-1')
-  assert.equal(preview.state.invoices[3].items[0].id, 'item-v3-1-0')
-  assert.deepEqual(
-    preview.state.invoices.map((invoice) => invoice.snapshot),
-    normalizeLegacyRecipients(data).invoices.map((invoice) => invoice.snapshot),
-  )
-  const currentCollision = { ...data, schemaVersion: 3 }
-  assert.equal(inspectImport(JSON.stringify(currentCollision)).ok, false, 'strenger aktueller Import bleibt strikt')
-})
-
-test('P02: Schema-2-Normalisierungen sind versioniert; vorhandene Typen, Nummern und Zeitstempel bleiben', () => {
-  const state = family()
-  const saved = saveInvoiceDraft(state, draft(state), true, at)
-  saved.invoices[0].items[0].description = 'Alttext (Duo)'
-  saved.invoices[0].items[0].lessonType = 'solo'
-  const legacy = JSON.parse(JSON.stringify({ ...legacyFixture(saved), schemaVersion: 2 }))
-  delete legacy.students[0].billingCode
-  delete legacy.nextStudentCodeIndex
-  legacy.settings.numberPattern = '{YYYY}-{NNNN}'
-  const preview = requireSuccess(inspectImport(JSON.stringify(legacy)))
-  assert.equal(preview.state.invoices[0].items[0].lessonType, 'solo')
-  assert.equal(preview.state.invoices[0].number, saved.invoices[0].number)
-  assert.equal(preview.state.updatedAt, saved.updatedAt)
-  assert.equal(preview.state.students[0].billingCode, 'a')
-  assert.ok(preview.report?.changes.some((entry) => entry.path === 'students[0].billingCode'))
-  assert.equal(requireSuccess(inspectImport(JSON.stringify(preview.state))).report, null)
-  const unsupported = structuredClone(preview.state)
-  Reflect.deleteProperty(unsupported.invoices[0].items[0], 'lessonType')
-  assert.equal(
-    inspectImport(JSON.stringify(unsupported)).ok,
-    false,
-    'fehlende aktuelle Pflichtfelder werden nicht normalisiert',
-  )
 })
 
 test('P02: ungültige Formularzahlen überschreiben weder Preise noch Mengen', async () =>
@@ -577,24 +350,23 @@ test('P02: Mailbox-Regel erhält gültige Sonderzeichen und weist ungültige Adr
   }
 })
 
-test('P02: fehlerhafte importierte Mailboxen sind sichtbar, historische Werte bleiben originalgetreu', () => {
+test('P02: fehlerhafte importierte Mailboxen werden einzeln gemeldet und Originalwerte bleiben erhalten', () => {
   const state = family()
   const raw = JSON.stringify({
     ...state,
     guardians: [{ ...state.guardians[0], email: 'bad@example.org?bcc=x@example.org' }],
   })
-  const review = { bytes: new TextEncoder().encode(raw), result: inspectImport(raw) }
-  const markup = renderToStaticMarkup(createElement(ImportReviewContent, { review }))
-  assert.match(markup, /Keine Übernahme möglich/)
-  assert.match(markup, /guardians\[0\]\.email/)
-  assert.match(markup, /Originaldatei exportieren/)
-  const historical = saveInvoiceDraft(state, draft(state), true, at)
-  historical.invoices[0].snapshot!.recipients[0].email = 'bad@example.org?bcc=x@example.org'
-  historical.invoices[0].snapshot!.iban = 'FR1420041010050500013M02606'
-  const legacyHistorical = legacyFixture(historical)
-  const preview = requireSuccess(inspectImport(JSON.stringify(legacyHistorical)))
-  assert.equal(preview.warnings.length, 1)
-  assert.deepEqual(preview.state.invoices[0].snapshot, historical.invoices[0].snapshot)
+  const invalid = inspectImport(raw)
+  assert.equal(invalid.ok, false)
+  if (!invalid.ok) assert.match(invalid.errors[0].message, /guardians\[0\]\.email/)
+  const badBytes = inspectImportBytes(Uint8Array.from([0xff, 0xfe]))
+  assert.equal(badBytes.ok, false)
+  if (!badBytes.ok) assert.equal(badBytes.errors[0].code, 'INVALID_ENCODING')
+  const issued = saveInvoiceDraft(state, draft(state), true, at)
+  assert.deepEqual(
+    requireSuccess(inspectImport(serializeBackup(issued))).state.documentVersions,
+    issued.documentVersions,
+  )
 })
 
 test('P03: Import prüft den aktuellen Zielzustand erneut und erhält Nummernreservierungen', async () =>
@@ -628,7 +400,7 @@ test('P03: Import prüft den aktuellen Zielzustand erneut und erhält Nummernres
 test('P02: ältere, beschädigte und unbekannte neuere lokale Daten können auch erzwungen nicht überschrieben werden', async () =>
   withStorage(async (entries) => {
     for (const raw of [
-      legacyRaw(legacyCopies(2, true)),
+      JSON.stringify({ ...family(), schemaVersion: 15 }),
       '{bad json',
       '{"schemaVersion":99}',
       JSON.stringify({ ...family(), settings: { ...family().settings, privateRate: -1 } }),
@@ -640,3 +412,139 @@ test('P02: ältere, beschädigte und unbekannte neuere lokale Daten können auch
       assert.equal(entries.get(STORAGE_KEY), raw)
     }
   }))
+
+test('Neuer Zeitraum folgt dem Leistungsmonat, erhält Lücken und kopiert Duo-Preise, Freitext und Empfänger', () => {
+  const family = documentFamily()
+  const draft = documentDraft()
+  draft.invoiceDate = '2026-11-02'
+  draft.dueDate = '2026-11-16'
+  draft.recipients = [
+    { type: 'guardian', id: 'g-a' },
+    { type: 'guardian', id: 'g-b' },
+  ]
+  draft.studentIds = ['s-a', 's-b']
+  draft.items = [
+    { ...draft.items[0], serviceDate: '2026-09-07', lessonType: 'duo', quantity: 0.75, unitPrice: 10.1 },
+    { ...draft.items[0], id: 'lesson-b', serviceDate: '2026-09-21', lessonType: 'duo', unitPrice: 1.005 },
+    { ...draft.items[0], id: 'lesson-c', serviceDate: '2026-09-21', studentId: 's-b' },
+    { ...draft.items[0], id: 'lesson-d', serviceDate: '2026-09-08' },
+  ]
+  const issued = saveInvoiceDraft(family, draft, true, at)
+  issued.settings.privateRate = 99
+  issued.settings.duoRate = 99
+  const before = structuredClone(issued)
+  const template = requireSuccess(prepareInvoicePeriod(issued, issued.invoices[0].id, new Date(2026, 10, 15)))
+  const october = previewInvoicePeriod(template)
+  assert.equal(october.month, '2026-10')
+  assert.equal(october.draft.invoiceDate, '2026-11-15')
+  assert.equal(october.draft.dueDate, '2026-11-29')
+  assert.deepEqual(
+    october.draft.items.map((item) => item.serviceDate),
+    ['2026-10-05', '2026-10-19', '2026-10-19', '2026-10-13'],
+  )
+  assert.deepEqual(
+    october.draft.items.map((item) => [item.unitPrice, item.quantity, item.studentId, item.lessonType]),
+    draft.items.map((item) => [item.unitPrice, item.quantity, item.studentId, item.lessonType]),
+  )
+  assert.deepEqual(october.draft.recipients, draft.recipients)
+  assert.equal(october.draft.freeText, draft.freeText)
+  assert.equal(october.draft.id, undefined)
+  assert.equal(october.draft.correction, undefined)
+  assert.equal(new Set(october.draft.items.map((item) => item.id)).size, 4)
+  assert.ok(october.draft.items.every((item) => !draft.items.some((source) => source.id === item.id)))
+  previewInvoicePeriod(template, '2027-02')
+  assert.deepEqual(previewInvoicePeriod(template, '2026-10'), october)
+  assert.deepEqual(issued, before)
+  const saved = requireSuccess(saveInvoiceState(issued, october.draft, false, at, true))
+  assert.equal(saved.invoices.at(-1)?.number, null)
+  assert.deepEqual(saved.documentVersions, before.documentVersions)
+  assert.deepEqual(saved.counters, before.counters)
+  assert.deepEqual(saved.payments, before.payments)
+  assert.equal(invoiceTotalCents(saved.invoices.at(-1)!), invoiceTotalCents(before.invoices[0]))
+})
+
+test('Vier zu fünf Wochen bieten eine passende Zeile an; fünf zu vier verlangen eine ausdrückliche Entscheidung', () => {
+  const lesson = documentDraft().items[0]
+  const family = documentFamily()
+  const prepared = (dates: string[], mixed = false) => {
+    const issued = saveInvoiceDraft(
+      family,
+      {
+        ...documentDraft(),
+        items: dates.map((serviceDate, index) => ({
+          ...lesson,
+          id: 'lesson-' + index,
+          serviceDate,
+          unitPrice: mixed && index === 3 ? 35 : 30,
+        })),
+      },
+      true,
+      at,
+    )
+    return { issued, template: requireSuccess(prepareInvoicePeriod(issued, issued.invoices[0].id)) }
+  }
+  const july = ['2026-07-06', '2026-07-13', '2026-07-20', '2026-07-27']
+  const august = previewInvoicePeriod(prepared(july).template)
+  assert.deepEqual(
+    august.draft.items.map((item) => item.serviceDate),
+    ['2026-08-03', '2026-08-10', '2026-08-17', '2026-08-24'],
+  )
+  assert.deepEqual(
+    august.extras.map(({ date, suggested, choices }) => [date, suggested, choices.length]),
+    [['2026-08-31', true, 1]],
+  )
+  const mixed = previewInvoicePeriod(prepared(july, true).template)
+  assert.equal(mixed.extras[0].suggested, false)
+  assert.deepEqual(
+    mixed.extras[0].choices.map((item) => item.unitPrice),
+    [30, 35],
+  )
+  const vacation = previewInvoicePeriod(prepared(july.filter((_, index) => index !== 1)).template)
+  assert.equal(vacation.extras[0].suggested, false)
+  assert.deepEqual(
+    vacation.draft.items.map((item) => item.serviceDate),
+    ['2026-08-03', '2026-08-17', '2026-08-24'],
+  )
+
+  const { issued, template } = prepared(['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30'])
+  const december = previewInvoicePeriod(template)
+  assert.equal(december.month, '2026-12')
+  assert.deepEqual(
+    december.draft.items.map((item) => item.serviceDate),
+    ['2026-12-07', '2026-12-14', '2026-12-21', '2026-12-28', ''],
+  )
+  assert.deepEqual(december.checks, [
+    { itemId: december.draft.items[4].id, sourceDate: '2026-11-30', targetMonth: '2026-12' },
+  ])
+  for (const finalize of [true, false]) {
+    assert.equal(saveInvoiceState(issued, december.draft, finalize, at, true).ok, false)
+  }
+  december.draft.items.pop()
+  assert.ok(saveInvoiceState(issued, december.draft, false, at, true).ok)
+})
+
+test('Mehrmonatsvorlage behält Abstände über den Jahreswechsel, Pauschalen und Stückpositionen bleiben einmalig', () => {
+  const lesson = documentDraft().items[0]
+  const draft = documentDraft()
+  draft.items = [
+    { ...lesson, id: 'lesson', serviceDate: '2026-10-05' },
+    { ...lesson, id: 'fee', serviceDate: '2026-10-31', unit: 'Pauschale' },
+    { ...lesson, id: 'unit', serviceDate: '2026-12-31', unit: 'Stück' },
+    { ...lesson, id: 'undated', serviceDate: '' },
+  ]
+  const initial = saveInvoiceDraft(documentFamily(), draft, false, at)
+  const template = requireSuccess(prepareInvoicePeriod(initial, initial.invoices[0].id))
+  assert.equal(template.defaultMonth, '2027-01')
+  const period = previewInvoicePeriod(template)
+  assert.deepEqual(
+    period.draft.items.map((item) => item.serviceDate),
+    ['2027-01-04', '2027-01-31', '2027-03-31', ''],
+  )
+  assert.equal(period.checks.length, 1)
+  assert.equal(period.checks[0].sourceDate, '')
+  const leap = previewInvoicePeriod(template, '2028-02')
+  assert.deepEqual(
+    leap.draft.items.map((item) => item.serviceDate),
+    ['2028-02-07', '2028-02-29', '2028-04-30', ''],
+  )
+})

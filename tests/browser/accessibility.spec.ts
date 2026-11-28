@@ -1,5 +1,5 @@
+import { invoiceNote } from './navigation'
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { waitForThemeMotion } from './themeMotion'
 import { documentAt, documentDraft, documentFamily } from '../documentFixtures'
 import { saveInvoiceDraft } from '../../src/lib/invoiceActions'
 import { serializeBackup, STORAGE_KEY } from '../../src/lib/storage'
@@ -19,7 +19,7 @@ for (const width of [320, 390, 1280]) {
       await seed(page, state)
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Guten Morgen, Anna')
-      const navigation = page.locator(width <= 820 ? '.mobile-bottom-nav' : '.sidebar nav')
+      const navigation = page.locator('.sidebar nav')
       await expect(navigation.getByRole('button')).toHaveCount(4)
       await expect(navigation.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute(
         'aria-current',
@@ -44,7 +44,7 @@ for (const width of [320, 390, 1280]) {
       }
       const colors = await page
         .locator(
-          '.dashboard-page h1, .dashboard-page h2, .dashboard-stat__value, .dashboard-stat p, .dashboard-open-row span, .dashboard-open-row strong, .dashboard-open-row small, .dashboard-chart__value, .dashboard-chip, .dashboard-average',
+          '.dashboard-page h1, .dashboard-page h2, .dashboard-stat__value, .dashboard-stat p, .dashboard-open-row span, .dashboard-open-row strong, .dashboard-open-row small, .dashboard-chart__value, .dashboard-chip, .dashboard-average, .dashboard-chart-year, .dashboard-chart-note, .dashboard-drafts',
         )
         .evaluateAll((elements) =>
           elements.map((element) => {
@@ -78,7 +78,7 @@ for (const width of [320, 390, 1280]) {
         body: await page.screenshot({ fullPage: true }),
         contentType: 'image/png',
       })
-      const year = page.getByRole('combobox', { name: 'Jahr für Zahlungseingang', exact: true })
+      const year = page.getByRole('combobox', { name: 'Diagrammjahr', exact: true })
       await tabTo(page, year)
       await year.selectOption('2025')
       const table = page.getByRole('table', { name: /Zahlungseingang pro Monat 2025/ })
@@ -103,8 +103,8 @@ async function seed(page: Page, state: AppState) {
   await page.reload()
 }
 
-async function invoices(page: Page, mobile = false) {
-  const navigation = mobile ? page.locator('.mobile-bottom-nav') : page.locator('.sidebar')
+async function invoices(page: Page) {
+  const navigation = page.locator('.sidebar')
   await navigation.getByRole('button', { name: /^Rechnungen(?:\s*\d+)?$/ }).click()
 }
 
@@ -203,7 +203,7 @@ for (const width of [390, 900, 1280]) {
     const state = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
     await page.setViewportSize({ width, height: 900 })
     await seed(page, state)
-    await invoices(page, width === 390)
+    await invoices(page)
     const opener = page.getByRole('button', { name: '2026-0001-a', exact: true })
     await tabTo(page, opener)
     await page.keyboard.press('Enter')
@@ -227,7 +227,7 @@ test('P10 Browser: verschachtelte Dialoge halten Fokus, Modalität und Scrollspe
   const editButton = page.getByRole('button', { name: 'Bearbeiten', exact: true })
   await editButton.click()
   const editor = page.getByRole('dialog', { name: 'Entwurf bearbeiten' })
-  await editor.getByLabel('Freitext / Hinweis', { exact: true }).fill('Noch nicht gespeichert')
+  await (await invoiceNote(editor)).fill('Noch nicht gespeichert')
   await page.keyboard.press('Escape')
   const confirmation = page.getByRole('alertdialog', { name: 'Ungespeicherte Rechnungsänderungen verwerfen?' })
   await expect(confirmation).toBeVisible()
@@ -253,7 +253,7 @@ test('P10 Browser: verschachtelte Dialoge halten Fokus, Modalität und Scrollspe
   await expect(confirmation).toHaveCount(0)
   await expect(editor).toBeVisible()
   await expect(editor).not.toHaveAttribute('inert', '')
-  const introduction = editor.getByLabel('Freitext / Hinweis', { exact: true })
+  const introduction = await invoiceNote(editor)
   await expect(introduction).toBeFocused()
   await expect(introduction).toHaveValue('Noch nicht gespeichert')
   await expect(page.locator('#root')).toHaveAttribute('inert', '')
@@ -282,7 +282,7 @@ test('P10 Browser: interne Navigation schützt alle Editorwerte und Verwerfen sp
   await page.getByRole('button', { name: 'Entwurf', exact: true }).press('Enter')
   await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Entwurf bearbeiten' })
-  await editor.getByLabel('Freitext / Hinweis', { exact: true }).fill('Ungespeicherter Freitext')
+  await (await invoiceNote(editor)).fill('Ungespeicherter Freitext')
   const overview = page.locator('.sidebar nav button').filter({ hasText: 'Personen' })
   await overview.evaluate((element) => (element as HTMLButtonElement).click())
   const confirmation = page.getByRole('alertdialog', { name: 'Ungespeicherte Rechnungsänderungen verwerfen?' })
@@ -328,34 +328,23 @@ test('AP3 Browser: ein Importdialog hält den Fokus, Escape gibt ihn zurück', a
   await expect(page.locator('body')).not.toHaveClass(/modal-open/)
 })
 
-test('P10 Browser: mobile Navigation ist geschlossen inert und stellt Fokus wieder her', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('Kompakte Hauptnavigation bleibt ohne doppelte Tabstopps erreichbar', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 810 })
   await page.goto('/')
-  const trigger = page.getByRole('button', { name: 'Navigation öffnen' })
-  const sidebar = page.locator('#mobile-sidebar')
-  await expect(sidebar).toHaveAttribute('inert', '')
-  const hiddenInvoiceLink = sidebar.locator('button').filter({ hasText: 'Rechnungen' })
-  expect(
-    await hiddenInvoiceLink.evaluate((element) => {
-      element.focus()
-      return element === document.activeElement
-    }),
-  ).toBe(false)
-  await tabTo(page, trigger)
-  await page.keyboard.press('Enter')
-  const close = page.locator('#mobile-sidebar').getByRole('button', { name: 'Navigation schließen' })
-  await expect(close).toBeFocused()
-  await expect(page.locator('.app-main')).toHaveAttribute('inert', '')
-  await expect(page.locator('.mobile-bottom-nav')).toHaveAttribute('inert', '')
+  const navigation = page.getByRole('navigation', { name: 'Hauptnavigation', exact: true })
+  await expect(navigation).toHaveCount(1)
+  const link = navigation.getByRole('button', { name: 'Rechnungen', exact: true })
+  await tabTo(page, link)
+  await expect(link).toBeFocused()
+  await link.press('Enter')
+  await expect(link).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: 'Rechnungen', exact: true })).toBeVisible()
+  const trigger = page.getByRole('button', { name: 'Neue Rechnung', exact: true })
+  await trigger.press('Enter')
+  await expect(page.locator('#root')).toHaveAttribute('inert', '')
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
-  await tabTo(page, trigger)
-  await page.keyboard.press('Enter')
-  await expect(close).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(trigger).toBeFocused()
-  await expect(sidebar).toHaveAttribute('inert', '')
-  await expect(page.locator('.app-main')).not.toHaveAttribute('inert', '')
+  await expect(page.locator('#root')).not.toHaveAttribute('inert', '')
 })
 
 test('P10 Browser: relevante Textkontraste erreichen in beiden Themes AA', async ({ page }, testInfo) => {
@@ -365,7 +354,6 @@ test('P10 Browser: relevante Textkontraste erreichen in beiden Themes AA', async
     const group = page.locator('.topbar').getByRole('radiogroup', { name: 'Farbschema' })
     await group.getByRole('radio', { name: theme === 'dark' ? 'Dunkel' : 'Hell', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-    await waitForThemeMotion(page)
     const pairs = await page.evaluate(() => {
       const style = getComputedStyle(document.documentElement)
       return [
@@ -397,7 +385,7 @@ test('P10 Browser: relevante Textkontraste erreichen in beiden Themes AA', async
     await page.getByRole('button', { name: 'Entwurf', exact: true }).click()
     await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click()
     const editor = page.getByRole('dialog', { name: 'Entwurf bearbeiten' })
-    await editor.getByLabel('Freitext / Hinweis', { exact: true }).fill(`Kontrastprüfung ${theme}`)
+    await (await invoiceNote(editor)).fill(`Kontrastprüfung ${theme}`)
     await page.keyboard.press('Escape')
     const confirmation = page.getByRole('alertdialog', { name: 'Ungespeicherte Rechnungsänderungen verwerfen?' })
     const danger = confirmation.getByRole('button', { name: 'Verwerfen', exact: true })
@@ -462,9 +450,9 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     await seed(page, saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt))
     await expect(page.locator('.dashboard-page')).toBeVisible()
-    await invoices(page, width === 390)
+    await invoices(page)
     await expect(page.getByRole('heading', { name: 'Rechnungen', exact: true })).toBeVisible()
-    const navigation = page.locator(width === 390 ? '.mobile-bottom-nav' : '.sidebar nav')
+    const navigation = page.locator('.sidebar nav')
     await expect(navigation.getByRole('button')).toHaveCount(4)
     await expect(navigation.getByRole('button', { name: 'Rechnungen', exact: true })).toHaveAttribute(
       'aria-current',

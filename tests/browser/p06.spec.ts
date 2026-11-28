@@ -1,22 +1,22 @@
 import { confirmBackupImport } from './navigation'
 import { test, expect } from '@playwright/test'
-import { documentFamily, documentDraft, documentAt, legacyVersionedFixture } from '../documentFixtures'
+import { documentFamily, documentDraft, documentAt } from '../documentFixtures'
 import { saveInvoiceDraft } from '../../src/lib/invoiceActions'
-import { parseBackup, STORAGE_KEY } from '../../src/lib/storage'
+import { parseBackup, STORAGE_KEY, serializeBackup } from '../../src/lib/storage'
 
-test('P06 Browser: geschützter Schema-11-Umstieg, festes Format, gemeinsame Empfänger, Kombination und Reload', async ({
+test('P06 Browser: Backup mit reservierten Nummern, festes Format, gemeinsame Empfänger, Kombination und Reload', async ({
   page,
 }) => {
   const issued = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
-  const old = legacyVersionedFixture(issued, 11)
-  old.counters = { '2026:a': 7, '2026:a+b': 3 }
-  const raw = JSON.stringify(old)
+  issued.counters = { '2026:a': 7, '2026:a+b': 3 }
   await page.goto('/')
-  await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), { key: STORAGE_KEY, raw })
-  await page.reload()
-  await expect(page.getByRole('heading', { name: 'Lokale Daten benötigen Wiederherstellung' })).toBeVisible()
-  await page.getByRole('button', { name: 'Altformat und Reparatur prüfen' }).click()
-  expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBe(raw)
+  await page.getByRole('button', { name: 'Einstellungen', exact: true }).first().click()
+  await page.locator('#backup input[type=file]').setInputFiles({
+    name: 'nummernfolgen.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(serializeBackup(issued)),
+  })
+  expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBeNull()
   await confirmBackupImport(page)
   await expect(page.getByText(/Wiederherstellung lokal gespeichert/)).toBeVisible()
   await page.reload()
@@ -82,8 +82,8 @@ test('P06 Browser: geschützter Schema-11-Umstieg, festes Format, gemeinsame Emp
   expect(result.payload).toContain('Rechnung 2026-0003-a+b')
   await page.reload()
   const state = parseBackup((await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY))!)
-  expect(state.schemaVersion).toBe(15)
-  expect(state.invoices[0]).toEqual(legacyVersionedFixture(issued, 13).invoices[0])
-  expect(state.documentVersions[0]).toEqual(legacyVersionedFixture(issued, 13).documentVersions[0])
+  expect(state.schemaVersion).toBe(issued.schemaVersion)
+  expect(state.invoices[0]).toEqual(issued.invoices[0])
+  expect(state.documentVersions[0]).toEqual(issued.documentVersions[0])
   expect(state.students.map((person) => person.billingCode)).toEqual(['a', 'b'])
 })

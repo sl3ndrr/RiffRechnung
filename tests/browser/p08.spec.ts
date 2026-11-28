@@ -1,7 +1,7 @@
 import { navigateToInvoices } from './navigation'
 import { test, expect, type Page } from '@playwright/test'
 import type { AppState } from '../../src/types'
-import { documentAt, documentDraft, documentFamily, legacyVersionedFixture } from '../documentFixtures'
+import { documentAt, documentDraft, documentFamily } from '../documentFixtures'
 import { saveInvoiceDraft, changeInvoiceStatus } from '../../src/lib/invoiceActions'
 import { createCorrectionDraft } from '../../src/lib/documents'
 import { parseBackup, serializeBackup, STORAGE_KEY } from '../../src/lib/storage'
@@ -77,14 +77,12 @@ test('P08 Browser: Fälligkeit, bestätigter Zahlungstag, Korrektur des Tages un
   await expect(page.getByRole('button', { name: initial.invoices[0].number!, exact: true })).toBeVisible()
 })
 
-test('P08 Browser: unbekannter Schema-13-Zahlungstag wird erst durch ausdrückliche Nachpflege bestätigt', async ({
-  page,
-}) => {
+test('P08 Browser: unbekannter Zahlungstag wird erst durch ausdrückliche Nachpflege bestätigt', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-16T12:00:00.000Z'))
   let state = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
   state = changeInvoiceStatus(state, state.invoices[0].id, 'paid', documentAt, '2026-09-05')
-  const legacy = legacyVersionedFixture(state, 13)
-  legacy.payments[0].legacyPaymentDay = legacy.payments[0].paidAt
+  const legacy = structuredClone(state)
+  legacy.payments[0].legacyPaymentDay = legacy.payments[0].paidAt!
   legacy.payments[0].paidAt = null
   legacy.payments[0].paymentDayStatus = 'unknown'
   await seed(page, JSON.stringify(legacy))
@@ -103,7 +101,8 @@ test('P08 Browser: unbekannter Schema-13-Zahlungstag wird erst durch ausdrückli
   await open(page)
   await expect(page.getByLabel('Tatsächlicher Zahlungstag', { exact: true })).toHaveValue('2026-09-04')
   const confirmed = await stateOf(page)
-  expect(confirmed.invoices[0].paidAt).toBe('2026-09-05')
+  expect(confirmed.invoices[0].paidAt).toBeUndefined()
+  expect(confirmed.payments[0].legacyPaymentDay).toBe('2026-09-05')
   expect(confirmed.payments[0].paidAt).toBe('2026-09-04')
   expect(confirmed.documentVersions).toEqual(legacy.documentVersions)
 })

@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { staggerStyle } from '../hooks/usePageEntrance'
+import { ChevronDown } from 'lucide-react'
 import type { DashboardStats } from '../lib/dashboardStats'
 import { dashboardMonthlyAverage } from '../lib/dashboardPresentation'
 import { euro } from '../lib/utils'
@@ -23,10 +23,12 @@ const chartAmount = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, m
 
 export function DashboardMonthlyChart({
   monthly,
+  paid,
   onYearChange,
   currentDate,
 }: {
   monthly: DashboardStats['monthly']
+  paid: DashboardStats['paid']
   onYearChange: (year: number) => void
   currentDate: Date
 }) {
@@ -39,20 +41,23 @@ export function DashboardMonthlyChart({
           <h2 id="dashboard-monthly-title">Zahlungseingang pro Monat</h2>
           <p>Bestätigte Zahlungstage · {monthly.year} · Beträge in €</p>
         </div>
-        <label className="select-field">
-          <span className="sr-only">Jahr für Zahlungseingang</span>
-          <select value={monthly.year} onChange={(event) => onYearChange(Number(event.target.value))}>
-            {monthly.availableYears.map((year) => (
-              <option key={year} value={year}>
-                {year}
-              </option>
-            ))}
-          </select>
+        <label className="dashboard-chart-year">
+          <span>Diagrammjahr</span>
+          <span className="select-field">
+            <select value={monthly.year} onChange={(event) => onYearChange(Number(event.target.value))}>
+              {monthly.availableYears.map((year) => (
+                <option key={year} value={year}>
+                  {year}
+                </option>
+              ))}
+            </select>
+            <ChevronDown aria-hidden="true" />
+          </span>
         </label>
       </header>
       <p className="dashboard-average">
-        <span className="dashboard-chip">Ø {euro.format(average / 100)}</span>
-        <span> pro Monat</span>
+        <span>Jahressumme {euro.format(paid.yearCents / 100)}</span>
+        <span className="dashboard-chip">Ø {euro.format(average / 100)} pro Monat</span>
       </p>
       <div
         className="dashboard-chart-scroll"
@@ -85,10 +90,9 @@ export function DashboardMonthlyChart({
                   </span>
                   <div className="dashboard-chart__track">
                     <div
-                      className="dashboard-chart__bar motion-stagger"
+                      className="dashboard-chart__bar"
                       title={`${monthNames[month - 1]}: ${euro.format(cents / 100)}`}
                       style={{
-                        ...staggerStyle((month - 1) / 2),
                         height: cents ? `${(cents / maximum) * 100}%` : undefined,
                       }}
                     />
@@ -100,6 +104,12 @@ export function DashboardMonthlyChart({
           </ol>
         </div>
       </div>
+      {paid.withoutConfirmedDay.count > 0 && (
+        <p className="dashboard-chart-note">
+          {paid.withoutConfirmedDay.count} {paid.withoutConfirmedDay.count === 1 ? 'Zahlung' : 'Zahlungen'} ohne
+          bestätigten Zahlungstag: {euro.format(paid.withoutConfirmedDay.cents / 100)} (keinem Jahr zugeordnet)
+        </p>
+      )}
       <div className="sr-only">
         <table>
           <caption>Zahlungseingang pro Monat {monthly.year}, nur bestätigte Zahlungstage</caption>

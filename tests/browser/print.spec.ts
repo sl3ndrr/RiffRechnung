@@ -1,3 +1,4 @@
+import { invoiceNote } from './navigation'
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -5,7 +6,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import type { AppState, InvoiceDraft } from '../../src/types'
 import { documentAt, documentDraft, documentFamily } from '../documentFixtures'
 import { saveInvoiceDraft } from '../../src/lib/invoiceActions'
-import { serializeBackup } from '../../src/lib/storage'
+import { serializeBackup, STORAGE_KEY } from '../../src/lib/storage'
 import { buildEpcPayload } from '../../src/lib/paymentData'
 import { invoiceTotal } from '../../src/lib/money'
 import { selectInvoice } from '../../src/lib/documents'
@@ -85,9 +86,7 @@ async function createPdf(
         document.documentElement.dataset.theme = theme
         document.documentElement.style.colorScheme = theme
         document.documentElement.classList.toggle('reduce-motion', reduced)
-        document.documentElement.classList.add('theme-changing')
       }, appearance)
-      await expect(rendering.locator('html')).not.toHaveAttribute('data-transition', 'theme')
       await expect(rendering.locator('html')).toHaveAttribute('data-theme', appearance.theme)
       expect(
         await rendering.locator('.invoice-paper, .invoice-paper *').evaluateAll((elements) =>
@@ -109,7 +108,6 @@ async function createPdf(
       paperColor: getComputedStyle(paper).color,
       paperBackground: getComputedStyle(paper).backgroundColor,
     }))
-    await expect(rendering.locator('html')).not.toHaveAttribute('data-transition', 'theme')
     const pdf = await rendering.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true })
     const path = testInfo.outputPath(`${label}.pdf`)
     await writeFile(path, pdf)
@@ -415,7 +413,11 @@ for (const example of p11Cases)
     const normalized = pdf.text.replace(/\s+/g, ' ').trim()
     // Layout extraction interleaves the adjacent metadata into wrapped addresses.
     // Preserve the whole-name assertion using the PDF's ordinary text flow.
-    const recipientText = pdf.flowText.replace(/\s+/g, ' ').trim()
+    const recipientText = execFileSync('pdftotext', [testInfo.outputPath(`p11-${example}.pdf`), '-'], {
+      encoding: 'utf8',
+    })
+      .replace(/\s+/g, ' ')
+      .trim()
     for (const recipient of snapshot.recipients) {
       expect(recipientText).toContain(recipient.name)
       if (recipient.street) expect(recipientText).toContain(recipient.street)
@@ -435,11 +437,13 @@ for (const example of p11Cases)
     expect(pages.flatMap((text, i) => (text.includes('Privatrechnung') ? [i] : []))).toEqual([sumPage])
     expect(normalized.split('Privatrechnung')).toHaveLength(2)
     expect(normalized).toMatch(/Summe [\d.,]+ € Privatrechnung/)
-    expect(normalized.split(snapshot.issuer.name)).toHaveLength(2)
+    expect(recipientText.split(snapshot.issuer.name)).toHaveLength(2)
     expect(normalized).toContain(invoice.freeText.split('\n').at(-1)!)
     if (example === 'mehrseitig' || example === 'zwei-anschriften') {
-      expect(normalized).toMatch(/Testkind A .*?P11 Position 1:/)
-      expect(normalized).toMatch(/Testkind B .*?P11 Position 2:/)
+      expect(recipientText).toContain('Testkind A')
+      expect(normalized).toMatch(/Testkind\s*A .*?P11 Position 1:/)
+      expect(recipientText).toContain('Testkind B')
+      expect(normalized).toMatch(/Testkind\s*B .*?P11 Position 2:/)
       expect(normalized).toContain('0,75 Std.')
       expect(normalized).toContain('2 Pauschale')
       expect(normalized).toContain('3 Stück')
@@ -568,11 +572,10 @@ test('P09 Browser: nur ein optionaler Rechnungshinweis wird unverändert gespeic
   await expect(editor.getByRole('group', { name: 'Steuerangaben im Druck' })).toHaveCount(0)
   await expect(editor.getByRole('textbox', { name: /Fußzeile \/ Rechtstext/ })).toHaveCount(0)
   await expect(editor.getByLabel('Einleitung', { exact: true })).toHaveCount(0)
-  await editor.getByLabel('Freitext / Hinweis', { exact: true }).fill('Eigener Hinweis zu § 19')
+  await (await invoiceNote(editor)).fill('Eigener Hinweis zu § 19')
   await editor.getByRole('button', { name: 'Als Entwurf speichern', exact: true }).click()
-  const persisted = await page.evaluate(
-    () => JSON.parse(localStorage.getItem('riffrechnung-state-v4')!).data.invoices[0],
-  )
+  await expect(editor).toHaveCount(0)
+  const persisted = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).data.invoices[0], STORAGE_KEY)
   expect(Object.hasOwn(persisted, 'legalText')).toBe(false)
   expect(persisted.freeText).toBe('Eigener Hinweis zu § 19')
   expect(persisted).not.toHaveProperty('taxPresentation')

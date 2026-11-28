@@ -1,3 +1,5 @@
+import type { BACKUP_SCHEMA_VERSION } from './lib/storageFormat'
+
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type PageKey = 'dashboard' | 'invoices' | 'people' | 'settings'
 export type InvoiceStatus = 'draft' | 'sent' | 'paid' | 'overdue'
@@ -225,7 +227,7 @@ export interface VoidedInvoiceNumber {
 }
 
 export interface AppState {
-  schemaVersion: 15
+  schemaVersion: typeof BACKUP_SCHEMA_VERSION
   guardians: Guardian[]
   students: Student[]
   invoices: Invoice[]

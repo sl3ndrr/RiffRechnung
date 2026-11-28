@@ -3,26 +3,18 @@ import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AppState, InvoiceDraft, RecipientRef, Student } from '../src/types'
-import {
-  documentAt,
-  documentDraft,
-  documentFamily,
-  editable,
-  legacyVersionedFixture,
-  expectedConsolidatedVersions,
-} from './documentFixtures'
+import { documentAt, documentDraft, documentFamily, editable } from './documentFixtures'
 import { prepareInvoiceCopy, saveStudentState } from '../src/lib/commands'
 import { requireSuccess } from '../src/lib/result'
 import { saveInvoiceDraft, changeInvoiceStatus } from '../src/lib/invoiceActions'
 import { createCorrectionDraft, selectInvoice } from '../src/lib/documents'
 import { invoiceFinalizationErrors } from '../src/lib/invoiceRules'
 import { nextInvoiceAllocation } from '../src/lib/invoiceNumbering'
-import { inspectImport, parseBackup, serializeMigrationReport } from '../src/lib/importState'
+import { parseBackup } from '../src/lib/importState'
 import { InvoicePrint } from '../src/components/InvoicePrint'
 import { StorageSession, serializeBackup, loadState } from '../src/lib/storage'
 import { memoryStorage, sharedLock } from './storageHarness'
 import { validateBackupState } from '../src/lib/validation'
-import { validateLegacyV7Structure } from '../src/lib/legacyValidation'
 
 const contact = {
   email: 'eva@example.org',
@@ -219,29 +211,4 @@ test('AP5: Kombinationszähler beachtet Legacy-Schlüssel, Reservierungen und ei
   state.students.push({ ...state.students[0], id: 's-ac', billingCode: 'ac' })
   validateBackupState(state)
   assert.equal(nextInvoiceAllocation(state, '2026-09-01', ['s-ac']).number, '2026-0008-ac')
-})
-
-test('AP5: Schema 7→11 normalisiert Empfänger, idempotent, berichtet und archiviert Rohdaten', async () => {
-  const state = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
-  const old = legacyVersionedFixture(state, 7)
-  validateLegacyV7Structure(old)
-  const raw = JSON.stringify(old)
-  const preview = requireSuccess(inspectImport(raw))
-  assert.equal(preview.report?.fromSchema, 7)
-  assert.equal(preview.report?.toSchema, 15)
-  const expected = legacyVersionedFixture(state, 13)
-  assert.deepEqual(preview.state.documentVersions, expectedConsolidatedVersions(expected.documentVersions))
-  assert.deepEqual(preview.state.invoices[0].snapshot, state.invoices[0].snapshot)
-  assert.deepEqual(preview.state.invoices[0].recipients, [{ type: 'guardian', id: 'g-a' }])
-  assert.match(serializeMigrationReport(preview), /riffrechnung-to-v15/)
-  const repeat = requireSuccess(inspectImport(serializeBackup(preview.state)))
-  assert.equal(repeat.report, null)
-  const storage = memoryStorage()
-  const session = new StorageSession({ storage, lock: sharedLock() })
-  await session.restore(raw)
-  assert.match(session.exportRecoveryArchive(), /riffrechnung-to-v15/)
-  assert.match(session.exportRecoveryArchive(), /schemaVersion/)
-  assert.equal(loadState(storage).status, 'ready')
-  assert.equal(inspectImport(JSON.stringify({ ...old, recipients: [] })).ok, false)
-  assert.equal(inspectImport(JSON.stringify({ ...old, schemaVersion: 15 })).ok, false)
 })

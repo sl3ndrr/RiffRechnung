@@ -14,15 +14,7 @@ export function invoiceFinalizationErrors(
   invoice: InvoiceFinalizationCandidate,
 ): string[] {
   const errors: string[] = [...moneyErrors(invoice)]
-  if (
-    invoice.recipientStrategy === 'separate' &&
-    (!invoice.correction ||
-      state.documentVersions.find((version) => version.id === invoice.correction?.replacesId)?.content
-        .recipientStrategy !== 'separate')
-  )
-    errors.push(
-      'Historische getrennte Entwürfe dürfen nicht finalisiert werden. Bitte ausdrücklich in einen gemeinsamen Entwurf umwandeln.',
-    )
+  if (invoice.recipientStrategy === 'separate') errors.push('Eine Rechnung braucht gemeinsame Empfänger.')
   const studentIds = new Set(state.students.map((student) => student.id))
   const selectedStudentIds = new Set(invoice.studentIds)
   const selectedStudents = state.students.filter((student) => selectedStudentIds.has(student.id))
@@ -129,17 +121,7 @@ export function invoiceSaveErrors(state: AppState, draft: InvoiceDraft, finalize
   assertInvoiceEditable(existing)
   if (existing?.correction?.replacesId !== draft.correction?.replacesId && existing)
     throw new Error('Der Korrekturverweis eines gespeicherten Entwurfs bleibt erhalten.')
-  if (
-    draft.recipientStrategy === 'separate' &&
-    (!existing?.correction ||
-      !draft.correction ||
-      state.documentVersions.find((version) => version.id === draft.correction?.replacesId)?.content
-        .recipientStrategy !== 'separate')
-  ) {
-    throw new Error(
-      'Getrennte Rechnungen sind nur als Korrektur eines historischen aufgeteilten Belegs zulässig. Bitte den Altentwurf ausdrücklich in einen gemeinsamen Entwurf umwandeln.',
-    )
-  }
+  if (draft.recipientStrategy === 'separate') throw new Error('Eine Rechnung braucht gemeinsame Empfänger.')
   return finalize
     ? invoiceFinalizationErrors(state, draft)
     : [...moneyErrors(draft), ...draftAudienceErrors(state, draft)]

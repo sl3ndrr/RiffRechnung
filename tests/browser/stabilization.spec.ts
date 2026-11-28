@@ -1,9 +1,10 @@
-import { confirmBackupImport } from './navigation'
+import { testOrigin } from './testOrigin'
+import { invoiceNote, confirmBackupImport } from './navigation'
 import { test, expect, type Page } from '@playwright/test'
 import type { AppState } from '../../src/types'
-import { documentAt, documentDraft, documentFamily, legacyFixture } from '../documentFixtures'
+import { documentAt, documentDraft, documentFamily } from '../documentFixtures'
 import { saveInvoiceDraft } from '../../src/lib/invoiceActions'
-import { parseBackup, serializeBackup, STORAGE_KEY, LEGACY_STORAGE_KEY } from '../../src/lib/storage'
+import { parseBackup, serializeBackup, STORAGE_KEY, PREVIOUS_STORAGE_KEY } from '../../src/lib/storage'
 
 async function settings(page: Page) {
   await page.getByRole('button', { name: 'Einstellungen', exact: true }).click()
@@ -32,11 +33,6 @@ async function seed(page: Page, state: AppState) {
   }, serializeBackup(state))
   await page.reload()
 }
-async function confirmMigration(page: Page) {
-  await page.getByRole('button', { name: 'Altformat und Reparatur prüfen', exact: true }).click()
-  await confirmBackupImport(page)
-}
-
 test('P12 Browser: negativer Preis verhindert Ansichtswechsel; gültiger Abschluss überlebt Schließen', async ({
   page,
   context,
@@ -131,49 +127,53 @@ test('P12 Browser: ausländisches Konto abweisen, DE speichern und leere Origina
   expect(payload.split('\n').slice(4, 8)).toEqual(['', 'Studio', 'DE02120300000000202051', 'EUR7.58'])
 })
 
-test('P12 Browser: unterbrochene Migration erhält Rohdaten und lässt sich nach Reload fortsetzen', async ({ page }) => {
-  const source =
-    JSON.stringify(legacyFixture(saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt))) + '\r\n'
-  await page.goto('/')
-  await page.evaluate(({ key, source }) => localStorage.setItem(key, source), { key: LEGACY_STORAGE_KEY, source })
+test('Unterbrochene Wiederherstellung erhält Rohdaten und Vorgänger bis zum erfolgreichen Retry', async ({ page }) => {
+  const issued = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
+  await seed(page, issued)
+  const confirmed = (await raw(page))!
+  const corrupt = '{beschädigter Hauptstand\r\n'
+  await page.evaluate(
+    ({ key, previousKey, confirmed, corrupt }) => {
+      localStorage.setItem(previousKey, confirmed)
+      localStorage.setItem(key, corrupt)
+    },
+    { key: STORAGE_KEY, previousKey: PREVIOUS_STORAGE_KEY, confirmed, corrupt },
+  )
   await page.reload()
   await page.evaluate((key) => {
     const original = Storage.prototype.setItem
     Storage.prototype.setItem = function (name, value) {
-      if (name === key) throw new DOMException('Migration unterbrochen', 'QuotaExceededError')
+      if (name === key) throw new DOMException('Wiederherstellung unterbrochen', 'QuotaExceededError')
       return original.call(this, name, value)
     }
   }, STORAGE_KEY)
-  await confirmMigration(page)
-  await expect(page.locator('.toast').filter({ hasText: 'Migration unterbrochen' })).toBeVisible()
-  expect(await raw(page)).toBeNull()
-  expect(await page.evaluate((key) => localStorage.getItem(key), LEGACY_STORAGE_KEY)).toBe(source)
+  const previous = () => page.evaluate((key) => localStorage.getItem(key), PREVIOUS_STORAGE_KEY)
+  await page.getByRole('button', { name: 'Vorherigen lokalen Stand prüfen' }).click()
+  await confirmBackupImport(page)
+  await expect(page.locator('.toast').filter({ hasText: 'Wiederherstellung unterbrochen' })).toBeVisible()
+  expect(await raw(page)).toBe(corrupt)
+  expect(await previous()).toBe(confirmed)
   await page.reload()
-  await confirmMigration(page)
+  await page.getByRole('button', { name: 'Vorherigen lokalen Stand prüfen' }).click()
+  await confirmBackupImport(page)
   await expect(page.getByText(/Wiederherstellung lokal gespeichert/)).toBeVisible()
   const committed = await raw(page)
-  const archives = () =>
-    page.evaluate(() =>
-      Object.keys(localStorage)
-        .filter((key) => key.includes('-recovery-'))
-        .map((key) => localStorage.getItem(key)),
-    )
-  const savedArchives = await archives()
-  expect(savedArchives.every((entry) => JSON.parse(entry!).legacyRaw === source)).toBe(true)
   await page.reload()
   expect(await raw(page)).toBe(committed)
-  expect(await archives()).toEqual(savedArchives)
-  expect((await stateOf(page)).documentVersions).toHaveLength(1)
+  expect(await previous()).toBe(confirmed)
+  expect((await stateOf(page)).documentVersions).toEqual(issued.documentVersions)
 })
 
 test('P12 Browser: unbekanntes neueres Format bleibt auch bei Wiederherstellungsversuch bytegleich', async ({
   page,
 }) => {
-  const future = JSON.stringify({ schemaVersion: 16, data: 'Synthetisches unbekanntes Format' })
+  const future = JSON.stringify({ schemaVersion: 99, data: 'Synthetisches unbekanntes Format' })
   await page.goto('/')
   await page.evaluate(({ key, future }) => localStorage.setItem(key, future), { key: STORAGE_KEY, future })
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Lokale Daten benötigen Wiederherstellung' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Beschädigte Rohdaten exportieren' })).toBeEnabled()
+  await expect(page.locator('input[type=file]')).toHaveCount(0)
   const error = await page.evaluate(async (source) => {
     const path = '/src/lib/storage.ts'
     const { StorageSession } = await import(path)
@@ -211,7 +211,7 @@ test('P12 Browser ergänzt Quellmuster: Footer-Submit, Kindaktivierung und Rechn
   await page.getByRole('button', { name: 'Rechnungen', exact: true }).first().click()
   await page.getByRole('button', { name: 'Neue Rechnung', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Neue Rechnung', exact: true })
-  await editor.getByLabel('Freitext / Hinweis', { exact: true }).fill('Zeile eins\nZeile zwei')
+  await (await invoiceNote(editor)).fill('Zeile eins\nZeile zwei')
   await editor.getByRole('button', { name: 'Als Entwurf speichern', exact: true }).click()
   await expect(editor).not.toBeVisible()
   await page.reload()
@@ -221,7 +221,7 @@ test('P12 Browser ergänzt Quellmuster: Footer-Submit, Kindaktivierung und Rechn
 })
 
 test('P12 Browser: lokale Mitternacht in Berlin erzeugt den richtigen Rechnungstag', async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4173', timezoneId: 'Europe/Berlin' })
+  const context = await browser.newContext({ baseURL: testOrigin, timezoneId: 'Europe/Berlin' })
   try {
     const page = await context.newPage()
     await page.clock.install({ time: new Date('2026-08-31T22:30:00.000Z') })

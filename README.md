@@ -1,57 +1,45 @@
 # RiffRechnung
 
-RiffRechnung verwaltet Privatrechnungen für Unterricht lokal im Browser. Die Oberfläche startet im **Dashboard** und bietet **Rechnungen**, **Personen** und **Einstellungen**. Der Demo-Einstieg verwendet Beispieldaten getrennt vom echten Bestand.
+RiffRechnung erstellt Privatrechnungen für Solo- und Duo-Gitarrenunterricht. Der Arbeitsbereich ist für einen großen PC-Monitor mit Maus und Tastatur ausgelegt. Die App speichert lokal im Browser. **Mit Beispieldaten testen** öffnet eine separate Sitzung.
 
-## Einrichten und Personen anlegen
+## Mit leerem Bestand beginnen
 
-1. Unter **Einstellungen** Rechnungsstellername, Kontoinhaber und gültige deutsche IBAN eintragen. Anschrift, Kontaktangaben, Bankname und BIC sind optional; eine eingetragene BIC muss gültig sein. Standardpreise und Zahlungsziel nach Bedarf setzen.
-2. Mit **Jetzt speichern** bestätigen. Daten bleiben im selben Browserprofil unter derselben Webadresse; sie sind nicht verschlüsselt. Gerät, Profil und Sicherungen müssen geschützt werden.
-3. Unter **Personen** Erziehungsberechtigte anlegen und Lernende zuordnen. Eine gemeinsame Rechnung kann beispielsweise ein oder zwei gemeinsame Erziehungsberechtigte haben. Erwachsene Lernende wählen **Zahlt selbst** und hinterlegen eigene Kontaktangaben.
+Diese Speicher-Generation startet leer. Übertrage deine Stammdaten von Hand. **JSON importieren** akzeptiert Sicherungen der neuen Generation. Bestehende Daten früherer Generationen bleiben unter ihren bisherigen Speicherschlüsseln erhalten.
 
-Anschriften dürfen unvollständig sein. Personen stehen A–Z; Suche und Aktivfilter bleiben verfügbar. Lernende erhalten bleibende Kennungen in Anlagereihenfolge: `a`, `b`, …, `z`, `aa`, `ab`, … . Umbenennen oder Deaktivieren verschiebt sie nicht.
-**Hell · System · Dunkel** lässt sich oben rechts oder unter **Einstellungen → Darstellung** sofort wechseln; ungespeicherte Formularwerte bleiben erhalten. **System** folgt der Gerätepräferenz, im Demo-Modus gilt die Auswahl nur für die Sitzung. Das Rechnungs-PDF bleibt hell. **Bewegungen reduzieren** und die Gerätepräferenz schalten Animationen ab.
+1. Unter **Einstellungen** Rechnungsstellername, Kontoinhaber und gültige deutsche IBAN eintragen. Anschrift, Kontakt, Bank und BIC sind optional. Standardpreise und Zahlungsziel nach Bedarf setzen. Mit **Jetzt speichern** bestätigen.
+2. Unter **Personen** Erziehungsberechtigte anlegen und Lernende zuordnen. Erwachsene Selbstzahler wählen **Zahlt selbst**. Unter **Kontakt & Anschrift** lassen sich Angaben ergänzen.
+3. Unter **Rechnungen → Neue Rechnung** Lernende und Empfänger auswählen. Jeder Empfänger einer gemeinsamen Rechnung muss für alle ausgewählten Lernenden berechtigt sein. Pro Position Datum, Beschreibung, Menge, Einheit und Preis prüfen. **Art** wählt Solo oder Duo. **Rechnungshinweis** öffnet das optionale Textfeld.
 
-## Dashboard
+App-Daten und JSON-Backups liegen im Klartext vor. Schütze Browserprofil und Sicherungen. Der lokale Bestand ist an das Browserprofil und die Webadresse gebunden.
 
-**Bezahlt** und das Monatsdiagramm zählen tatsächliche Zahlungseingänge nach bestätigtem Zahlungstag, einschließlich Teilzahlungen und Zahlungen zu ersetzten oder archivierten Belegen. Unbekannte Zahlungstage stehen separat. Die Jahreswahl verändert nur diese Zahlungseingänge und das Diagramm.
-**Offen** summiert Restbeträge aktiver, nicht archivierter finaler Ansprüche; ersetzte Originale zählen nicht zusätzlich, Korrekturentwürfe ersetzen den Anspruch noch nicht. **Entwürfe** zählt alle nicht finalisierten Rechnungen, im Betrag nur berechenbare. Die Personenzähler umfassen alle gespeicherten Personen und nennen aktive Lernende zusätzlich.
-Offene Rechnungen lassen sich direkt öffnen, überfällige stehen zuerst. Bei mehr als acht führt **Alle in Rechnungen anzeigen** zur vollständigen Liste mit ausgewähltem Status **Offen**. Im Echtmodus erinnert das Dashboard bei vorhandenen Rechnungen an den JSON-Export, wenn ein Backup fehlt oder mehr als 30 Tage zurückliegt.
+## Rechnungen bearbeiten und fortschreiben
 
-## Rechnung erstellen und Nummern verstehen
+Unter **Rechnungen** helfen Suche, Rechnungsjahr, Rechnungsmonat und Status bei der Auswahl. Auf dem Desktop stehen Liste und Beleg nebeneinander. **Für nächsten Zeitraum**, **PDF / Drucken** und die zum Zahlungsstand passende Aktion sind direkt am Beleg erreichbar. **Escape** schließt die Detailansicht und gibt den Fokus an die Liste zurück.
 
-Unter **Rechnungen → Neue Rechnung** Lernende und Empfänger auswählen. Werden zusammen mehr als zwölf Personen angeboten, hilft **Personen suchen** beim Filtern; bereits ausgewählte Personen bleiben sichtbar. Jeder Empfänger muss allen ausgewählten Lernenden zugeordnet sein. Datum, Fälligkeit und Positionen mit Leistungsdatum, Beschreibung, Menge, Einheit und Preis prüfen. Solo-/Duo-Unterricht setzt den passenden Standardpreis; Positionen bleiben bearbeitbar.
-Ein **Rechnungshinweis** ist optional. Die Ausgabe enthält fest „Hiermit stelle ich die folgenden Leistungen in Rechnung.“ und „Privatrechnung“. **Als Entwurf speichern** hält den bearbeitbaren Stand fest. **Finalisieren** prüft die Angaben, vergibt die Nummer und sichert Beträge, Empfänger, Anschriften, Konto und Leistungsdaten. Neue Positionsbeträge werden einzeln kaufmännisch auf Cent gerundet und danach summiert; der Leistungszeitraum folgt den Positionsdaten.
+1. Beleg auswählen und **Für nächsten Zeitraum** öffnen. Der Zielmonat richtet sich nach dem letzten Leistungsmonat. Der Editor setzt das heutige Rechnungsdatum und berechnet die Fälligkeit aus dem gespeicherten Zahlungsziel.
+2. Zielmonat und Wochentage kontrollieren. Der erste und dritte Montag bleiben der erste und dritte Montag im Zielmonat. Bei mehreren Leistungsmonaten bleiben ihre Abstände erhalten. Pauschalen und Stückpositionen werden einmal je Zeile übernommen und kalendarisch verschoben.
+3. Fehlende Termine ausdrücklich zuordnen oder **Position weglassen** wählen. Einen passenden fünften Termin kannst du über **Termin ergänzen** hinzufügen. Bei verschiedenen Vorlagenpreisen oder Lernenden wählst du die Ausgangsposition. Prüfe tatsächliche Termine, Mengen und Beträge.
+4. **Als Entwurf speichern** hält die geprüften Eingaben fest. Ein erneuter Zielmonatswechsel nach manuellen Änderungen verlangt eine Bestätigung. **Finalisieren** prüft den Entwurf, vergibt die Nummer und friert Beträge, Empfänger, Adressen, Konto und Leistungsdaten ein.
 
-**Duplizieren** erzeugt einen bearbeitbaren Entwurf. Beim Lernendenwechsel bleiben Positionen und Betrag in beiden Auswahlreihenfolgen erhalten; eindeutige Ersatzpersonen übernehmen nur betroffene Zuordnungen. Änderungen an Empfängern werden gemeldet. Ohne eindeutigen Ersatz musst du die Positionen vor Speichern/Finalisieren ausdrücklich neu zuordnen. Löschen erfolgt nur über den Papierkorb. Rechnungsdatum mit automatischer Fälligkeit und Rechnungshinweis bleiben bearbeitbar.
+**Duplizieren** bleibt im Rechnungsmenü verfügbar. Neue Positionsbeträge werden einzeln kaufmännisch auf Cent gerundet und anschließend summiert. Nummern folgen dem jährlichen Schema **Jahr–Folge–Personenkennung**. `2026-0001-a` gehört zum Kreis von Person a, `2026-0001-a+b` zum gemeinsamen Kreis von a und b. `ab` bezeichnet eine einzelne Person.
 
-Nummern folgen **Jahr–Folge–Personenkennung**:
+## Dashboard, Zahlung und PDF
 
-| Kreis | Beispiel | Bedeutung |
-| --- | --- | --- |
-| Person a | `2026-0001-a` | erste jährliche Folge für a |
-| Person b | `2026-0001-b` | eigener jährlicher Zähler für b |
-| Kombination a+b | `2026-0001-a+b` | eigener jährlicher Zähler für diese Kombination |
+**Offen** und **Überfällig** summieren aktive, nicht archivierte Restforderungen und öffnen die passende Liste. Ein Korrekturentwurf lässt die Ursprungsforderung bestehen. Die Monatskarte zeigt die bestätigten Zahlungseingänge des laufenden Monats. Teilzahlungen zählen am jeweiligen Banktag, eine Umbuchung zählt denselben Eingang einmal. Das **Diagrammjahr** steuert Monatsdiagramm und Jahressumme. **Aktive Lernende** zählt auch Erwachsene.
 
-Auswahlreihenfolge und Empfängerzahl ändern die Kennung nicht. `ab` ist eine einzelne Person, `a+b` eine Kombination. Neue Jahreskreise beginnen bei 1; übernommene Mindeststände und reservierte Nummern können die Folge erhöhen. Historische Nummern werden weder umgeschrieben noch erneut vergeben.
+Trage den **Tatsächlichen Zahlungstag** ein und bestätige **Vollzahlung erfassen** oder **Restzahlung erfassen**. Eine einzelne vollständige Zahlung lässt sich über **Zahlungstag korrigieren** berichtigen. Zahlungszuordnungen findest du unter **Details**. Für Änderungen am finalen Beleg **Korrigieren** wählen, begründen und den Korrekturentwurf finalisieren. Original und Nummer bleiben erhalten. Die Korrektur erhält eine eigene Nummer. Zahlungen lassen sich innerhalb der Korrekturbeziehung ausdrücklich zuordnen.
 
-## PDF, Zahlung und Korrektur
+**PDF / Drucken** öffnet den Browserdruck für eine helle A4-Ausgabe. Dort kannst du als PDF speichern. Entwürfe tragen ein Wasserzeichen. Bei mehreren Leistungsmonaten erscheinen Zwischensummen. Gemeinsame Empfänger erscheinen mit ihren eigenen Anschriften. GiroCode und Druck greifen auf eingefrorene Belegdaten zurück. Bei einem QR-Fehler lässt sich die Ausgabe ohne GiroCode bestätigen.
 
-In den Details **PDF / Drucken** wählen und im Browser speichern oder drucken. Entwürfe tragen ein Wasserzeichen. Leistungen werden nach Kalendermonaten mit ursprünglicher Reihenfolge innerhalb des Monats ausgegeben; mehrere Monate erhalten Zwischensummen, fehlende/ungültige Daten eine letzte Gruppe. Bei widersprüchlichen historischen Beträgen oder unsicherer Gruppensumme bleibt die Ausgabe flach in Originalreihenfolge mit gesicherten Beträgen.
-Bei zwei Empfängern erscheinen beide Namen und deren eigene vorhandene Anschriften, auch bei identischen Adressen. Die gemeinsame Rechnung hat einen Gesamtbetrag. Finale Ausgaben und GiroCode verwenden gesicherte Belegdaten; spätere Stammdatenänderungen verändern das Original nicht, historische Lücken werden nicht mit heutigen Angaben gefüllt.
-Der GiroCode enthält Konto, Betrag und Rechnungsnummer. Bei QR-Fehlern ist Druck ohne GiroCode ausdrücklich zu bestätigen. Gescannte Angaben vor einer Überweisung in der Banking-App prüfen. Automatisierte PDF-Prüfungen laufen in Chromium; weitere Grenzen stehen unter [Technik und manueller Prüfung](docs/technical.md#manuelle-prüfung).
+**Rückgängig** steht nach Entwurfs-/Personenlöschung und Archivwechsel zehn Sekunden bereit. Mauszeiger und Tastaturfokus können die Frist pausieren. Spätere unabhängige Änderungen bleiben erhalten. **Hell · System · Dunkel** und **Bewegungen reduzieren** findest du unter **Einstellungen → Darstellung**.
 
-Zum Bezahlen **Tatsächlichen Zahlungstag** eintragen und **Vollzahlung erfassen** wählen; **Zahlungstag korrigieren** berichtigt einen bestätigten Tag. Unbekannte historische Tage bleiben bis zur Bestätigung unbekannt. Zahlungszuordnungen bestimmen offen/bezahlt, Fälligkeit und offener Anspruch bestimmen überfällig. Die Liste steht nach Rechnungsdatum, neueste zuerst, mit Suche und Statusfiltern.
-Nach Entwurfs-/Personenlöschung oder Archivwechsel ist **Rückgängig** einmalig für **10 Sekunden** verfügbar. Hover/Fokus pausieren die Frist; höchstens drei Meldungen erscheinen. Andere Änderungen bleiben erhalten, widersprüchliche Zuordnungen verhindern die Umkehr ohne Bestandsänderung. Schließen, Reload oder Verlassen der Demo beendet die Möglichkeit. Finalisieren, Zahlungen, Wiederherstellung und Zurücksetzen haben keinen solchen Rückgängig-Weg; Bewegungsabschaltung ändert die Frist nicht.
-Für Änderungen an finalen Belegen **Korrektur** mit Begründung anlegen und den Entwurf finalisieren. Original und Nummer bleiben erhalten; die Korrektur erhält einen neuen Beleg und eine neue Nummer. Zahlungen werden nicht automatisch übertragen. Historie, Klärung und Zahlungszuordnung stehen unter **Details**.
+## Backup und Reset
 
-## JSON sichern und wiederherstellen
+- **Einstellungen → Backup & Import → JSON exportieren** lädt den bestätigten Stand mit Personen, Belegen, Einstellungen, Zahlungen, Nummernständen und Verlauf herunter. Bewahre die Datei außerhalb des Browserprofils auf. Bei vorhandenen Rechnungen erinnert das Dashboard, wenn ein Export fehlt oder mehr als 30 Tage zurückliegt.
+- **JSON importieren** zeigt vor dem Schreiben eine Vorschau. Prüfe den Umfang und bestätige **Wiederherstellen** ausdrücklich. Zum Rückspielen in einem frischen Profil verwende dieselbe App-Generation. Abgelehnte Importe verändern den Bestand nicht.
+- Bei einem beschädigten Stand lassen sich Rohdaten exportieren und ein früherer lokaler Stand prüfen. Ein neueres Format bleibt bis zur Verwendung einer passenden App-Version schreibgeschützt. **Daten zurücksetzen** löscht nach Bestätigung die Daten dieser Speicher-Generation.
 
-**Einstellungen → Backup & Import → JSON exportieren** lädt ausschließlich den gespeicherten Stand als Datei mit lokalem Datum und Uhrzeit im Namen herunter. Prüfe den Download-Ordner. Die Klartextdatei enthält Personen, Rechnungshinweise, Belege, Einstellungen, Zahlungen und Historie. Geschützt außerhalb des Browserprofils aufbewahren; es gibt kein automatisches Dateibackup.
-**JSON importieren** prüft zunächst ohne Übernahme. Der Dialog zeigt Datei und Umfang des Backups sowie den zu ersetzenden Bestand; lies die Vorschau und bestätige **Wiederherstellen** ausdrücklich. Technische Angaben und Exporte zum Migrationsbericht stehen bei Bedarf unter **Details**. Bekannte Originale, Zahlungen, Kennungen und Nummernreservierungen bleiben geschützt; widersprüchliche Bestände lassen sich nicht frei zusammenführen. Alte Tabs vor dem Umstieg schließen. Fehlgeschlagene Importe verändern den Ausgangsbestand nicht.
-Bei Speicher-/Tabkonflikten der Meldung folgen und neu laden. Im Wiederherstellungsmodus können Rohdaten gesichert und vorherige Stände geprüft werden. Unter **Erweitert** liegen die Prüfung des vorherigen lokalen Stands und **Wiederherstellungsarchiv exportieren**. Letzteres ist ein separater technischer Nachweisexport mit [bekannten Bereinigungslücken](docs/technical.md#bekannte-bereinigungslücken).
-**Daten zurücksetzen** entfernt nach ausdrücklicher Bestätigung alle bekannten lokalen App-Daten einschließlich Wiederherstellungskopien. Vorher ein JSON-Backup exportieren; in der Demo bleibt der echte Bestand unangetastet.
-
-[Technik, Migration und Prüfungen](docs/technical.md) · [Historische Nachweise](docs/evidence.md) · [Release-Notizen](docs/releases.md)
+[Technik und Prüfungen](docs/technical.md) · [Historische Nachweise](docs/evidence.md) · [Release-Notizen](docs/releases.md)
 
 ## Mitwirkende
 

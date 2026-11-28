@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Invoice } from '../src/types'
 import { emptyState } from '../src/lib/defaults'
-import { StorageSession, loadState, parseBackup } from '../src/lib/storage'
+import { StorageSession, loadState, parseBackup, STORAGE_KEY } from '../src/lib/storage'
 import { withMockLocalStorage, loadReadyState, validImportState } from './invoiceFixtures'
 
 test('manuelle Theme-Auswahl bleibt nach einem Reload erhalten', () => {
@@ -16,7 +16,7 @@ test('manuelle Theme-Auswahl bleibt nach einem Reload erhalten', () => {
 })
 
 test('beschädigte lokale Daten bleiben für die Wiederherstellung unangetastet', () => {
-  const storageKey = 'gitarrenrechnungen-state-v2'
+  const storageKey = STORAGE_KEY
   const invalidState = validImportState()
   invalidState.invoices[0].status = 'cancelled' as Invoice['status']
   const corruptValues = ['{"schemaVersion":2', JSON.stringify(invalidState)]

@@ -1,26 +1,33 @@
+import { InvoiceDetail } from './InvoiceDetail'
+import { localToday } from '../lib/calendar'
 import { invoiceTotalCents, sumCents } from '../lib/money'
-import { outputItemTotal } from '../lib/invoiceOutput'
-import { DocumentHistory, InvoiceCorrection, HistoricalSnapshotEvidence, type DocumentHistoryActions } from '../components/DocumentHistory'
-import { activeInvoices, isActiveClaim, openCents, selectedInvoices, versionFor } from '../lib/documents'
-import { needsHistoricalSplitReview } from '../lib/historicalSplit'
-import { FINALIZED_INVOICE_BLOCKED, isFinalizedInvoice } from '../lib/safety'
+import { HistoricalSnapshotEvidence, type DocumentHistoryActions } from '../components/DocumentHistory'
+import { activeInvoices, isActiveClaim, openCents, selectedInvoices } from '../lib/documents'
+import { isFinalizedInvoice } from '../lib/safety'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CalendarDays, ChevronDown, Copy, Edit3, FilePlus2, MoreVertical, Printer, Search, Send, Trash2 } from 'lucide-react'
+import { ChevronDown, Copy, Edit3, FilePlus2, MoreVertical, Printer, Search, Trash2 } from 'lucide-react'
 import type { AppState, Invoice, InvoiceStatus, PageKey } from '../types'
 import { StatusChip } from '../components/StatusChip'
-import { usePageEntrance, staggerStyle } from '../hooks/usePageEntrance'
-import { useDetailMotion } from '../hooks/useDetailMotion'
 import { EmptyState } from '../components/EmptyState'
 import { calculateInvoiceMenuPosition, type InvoiceMenuAction, type InvoiceMenuPosition, runInvoiceMenuAction } from '../lib/invoiceMenu'
 import { billingPeriodFromItems, effectiveStatus, guardianName, sortInvoices, statusLabel, studentName } from '../lib/invoiceOutput'
 import { isInvoiceSetupComplete } from '../lib/invoiceSetup'
-import { euro, formatDate, formatDateLong } from '../lib/utils'
+import { euro, formatDate, parseDate } from '../lib/utils'
 import { invoiceTotal } from '../lib/money'
 
+const formatMonth = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' })
+const monthLabel = (month: string) => formatMonth.format(new Date(month + '-01T12:00:00'))
+
+export interface InvoiceListRequest {
+  status: 'all' | 'unpaid' | 'overdue'
+  focusFilter?: boolean
+}
+
 interface InvoicesProps extends DocumentHistoryActions {
-  initialStatus?: 'all' | 'unpaid'
+  listRequest: InvoiceListRequest | null
   state: AppState
+  visible: boolean
   onNavigate: (page: PageKey) => void
   onLoadDemo?: () => void
   selectedId: string | null
@@ -28,42 +35,77 @@ interface InvoicesProps extends DocumentHistoryActions {
   onNew: () => void
   onEdit: (invoice: Invoice) => void
   onDuplicate: (invoice: Invoice) => void
+  onNextPeriod: (invoice: Invoice) => void
   onDelete: (invoice: Invoice) => void
   onSetStatus: (invoice: Invoice, status: InvoiceStatus, paymentDay?: string) => void
   onPrint: (invoice: Invoice) => void
 }
 
-export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo, selectedId, onSelect, onNew, onEdit, onDuplicate, onDelete, onSetStatus, onPrint, onCorrection, onAllocatePayment, onResolveConflicts }: InvoicesProps) {
+export function Invoices({ state, visible, listRequest, onNavigate, onLoadDemo, selectedId, onSelect, onNew, onEdit, onDuplicate, onNextPeriod, onDelete, onSetStatus, onPrint, onCorrection, onAllocatePayment, onResolveConflicts }: InvoicesProps) {
   const [search, setSearch] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [compactList, setCompactList] = useState(() => window.matchMedia('(max-width: 640px)').matches)
   const invoices = useMemo(() => selectedInvoices(state), [state])
-  const [status, setStatus] = useState<'all' | 'unpaid' | InvoiceStatus>(initialStatus)
+  const [status, setStatus] = useState<'all' | 'unpaid' | InvoiceStatus>('all')
   const [year, setYear] = useState('all')
+  const [month, setMonth] = useState('all')
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({})
   const [menu, setMenu] = useState<{ invoiceId: string; trigger: HTMLButtonElement } | null>(null)
   const [menuPosition, setMenuPosition] = useState<InvoiceMenuPosition | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const detailTriggerRef = useRef<HTMLElement | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const statusFiltersRef = useRef<HTMLDivElement>(null)
+  const listScroll = useRef<HTMLDivElement>(null)
+  const lastScrollTop = useRef(0)
+  useLayoutEffect(() => {
+    if (visible && listScroll.current) listScroll.current.scrollTop = lastScrollTop.current
+  }, [visible])
+  const resetFilters = useCallback((filter: InvoiceListRequest['status'] = 'all') => {
+    setSearch('')
+    setStatus(filter)
+    setYear('all')
+    setMonth('all')
+    setShowArchived(false)
+  }, [])
+  useLayoutEffect(() => {
+    if (!listRequest) return
+    resetFilters(listRequest.status)
+    setCollapsedMonths({})
+    detailTriggerRef.current = null
+    lastScrollTop.current = 0
+    if (listScroll.current) listScroll.current.scrollTop = 0
+    if (!listRequest.focusFilter) return
+    const frame = requestAnimationFrame(() => statusFiltersRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [listRequest, resetFilters])
   const selected = invoices.find((invoice) => invoice.id === selectedId) ?? null
   const menuInvoice = menu ? invoices.find((invoice) => invoice.id === menu.invoiceId) ?? null : null
   const years = [...new Set(invoices.map((invoice) => String(invoice.year)))].sort().reverse()
+  const availableMonths = [...new Set(invoices.map(({ invoiceDate }) => invoiceDate.slice(0, 7)))]
+    .filter((value) => year === 'all' || value.startsWith(year + '-')).sort().reverse()
 
   const searched = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase('de-DE')
     return sortInvoices(invoices.filter((invoice) => {
       if (!showArchived && state.invoiceAdministration.some((admin) => admin.versionId === invoice.versionId && admin.archived)) return false
       if (year !== 'all' && String(invoice.year) !== year) return false
+      if (month !== 'all' && !invoice.invoiceDate.startsWith(month + '-')) return false
       if (!needle) return true
       const haystack = [invoice.number, billingPeriodFromItems(invoice.items, invoice.invoiceDate), guardianName(invoice, state.guardians, state.students), studentName(invoice, state.students), ...invoice.items.map((item) => item.description)].join(' ').toLocaleLowerCase('de-DE')
       return haystack.includes(needle)
     }))
-  }, [search, state, invoices, year, showArchived])
+  }, [search, state, invoices, year, month, showArchived])
+  const today = localToday()
+  const statusDay = useMemo(() => parseDate(today), [today])
   const matchesStatus = useCallback((invoice: Invoice, filter: typeof status) => {
     if (filter === 'all') return true
-    if (filter === 'unpaid') return !invoice.archived && isActiveClaim(state, invoice) && openCents(state, invoice) > 0
-    return effectiveStatus(invoice) === filter
-  }, [state])
+    if (filter === 'unpaid' || filter === 'overdue') {
+      const open = !invoice.archived && isActiveClaim(state, invoice) && openCents(state, invoice) > 0
+      return open && (filter === 'unpaid' || effectiveStatus(invoice, statusDay) === 'overdue')
+    }
+    return effectiveStatus(invoice, statusDay) === filter
+  }, [state, statusDay])
   const filtered = useMemo(() => searched.filter((invoice) => matchesStatus(invoice, status)), [searched, status, matchesStatus])
   const statusFilters: Array<{ value: typeof status; label: string }> = [
     { value: 'all', label: 'Alle' }, { value: 'unpaid', label: 'Offen' },
@@ -79,12 +121,10 @@ export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo,
       groups.set(key, group)
     }
     return [...groups].map(([key, entries]) => ({ key, entries, total: sumCents(entries.map(invoiceTotalCents)) / 100,
-      label: new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' }).format(new Date(`${key}-01T12:00:00`)) }))
+      label: monthLabel(key) }))
   }, [filtered])
-  const invoiceIndices = useMemo(() => new Map(filtered.map((invoice, index) => [invoice.id, index])), [filtered])
-  const currentMonth = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0')
+  const currentMonth = today.slice(0, 7)
 
-  const entrance = usePageEntrance(filtered)
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 640px)')
@@ -159,16 +199,22 @@ export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo,
     runInvoiceMenuAction(action, invoice, { onEdit, onPrint, onDuplicate, onDelete })
   }
 
-  const openDetails = useCallback((invoice: Invoice, trigger?: HTMLElement) => {
-    detailTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const openDetails = useCallback((invoice: Invoice, trigger: HTMLElement | null) => {
+    detailTriggerRef.current = trigger
     onSelect(invoice.id)
   }, [onSelect])
   const closeDetails = useCallback(() => {
+    const trigger = detailTriggerRef.current ?? listScroll.current?.querySelector<HTMLButtonElement>('.invoice-detail-link[aria-current="true"]')
+    detailTriggerRef.current = null
     onSelect(null)
-    requestAnimationFrame(() => detailTriggerRef.current?.focus())
+    requestAnimationFrame(() => {
+      if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true })
+      else searchRef.current?.focus()
+    })
   }, [onSelect])
 
   useEffect(() => {
+    if (!visible) { setMenu(null); return }
     if (!selected) return
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== 'Escape' || menu) return
@@ -177,34 +223,35 @@ export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo,
     }
     document.addEventListener('keydown', closeOnEscape)
     return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [closeDetails, menu, selected])
+  }, [closeDetails, menu, selected, visible])
 
   return (
     <div className="page invoice-page">
       <header className="page-header">
-        <div><p className="eyebrow">Verwaltung</p><h1>Rechnungen</h1><p>{state.invoices.length} Vorgänge · {euro.format(sumCents(activeInvoices(state).map(invoiceTotalCents)) / 100)} aktives Belegvolumen</p></div>
-        <button className="button button--primary button--large" onClick={onNew}><FilePlus2 aria-hidden="true" /> Neue Rechnung</button>
+        <div><h1>Rechnungen</h1><p>{state.invoices.length} Vorgänge · {euro.format(sumCents(activeInvoices(state).map(invoiceTotalCents)) / 100)} aktives Belegvolumen</p></div>
+        <button className="button button--primary button--large" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onNew() }}><FilePlus2 aria-hidden="true" /> Neue Rechnung</button>
       </header>
 
       {!state.invoices.length && (!isInvoiceSetupComplete(state.settings) || !state.students.length) && <section className="notice" aria-label="Einrichtung">
         <p>Für die erste Rechnung Absender und Konto hinterlegen und eine lernende Person anlegen.</p>
         <div className="button-row"><button className="button button--text" onClick={() => onNavigate('settings')}>Absender &amp; Konto</button><button className="button button--text" onClick={() => onNavigate('people')}>Personen anlegen</button></div>
       </section>}
-      {onLoadDemo && <button className="button button--text" onClick={onLoadDemo}>Mit Beispieldaten testen</button>}
+      {onLoadDemo && !state.invoices.length && <button className="button button--text" onClick={onLoadDemo}>Mit Beispieldaten testen</button>}
 
       <section className="filter-bar" aria-label="Rechnungen filtern"><label><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Archivierte anzeigen</label>
         <label className="search-field">
           <Search aria-hidden="true" />
           <span className="sr-only">Rechnungen durchsuchen</span>
-          <input id="invoice-search" type="search" placeholder="Suchen …" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <input ref={searchRef} id="invoice-search" type="search" placeholder="Suchen …" value={search} onChange={(event) => setSearch(event.target.value)} />
         </label>
-        <label className="select-field select-field--compact"><span className="sr-only">Jahr</span><select value={year} onChange={(event) => setYear(event.target.value)}><option value="all">Alle Jahre</option>{years.map((item) => <option value={item} key={item}>{item}</option>)}</select><ChevronDown aria-hidden="true" /></label>
+        <label className="select-field select-field--compact"><span className="sr-only">Jahr</span><select value={year} onChange={(event) => { setYear(event.target.value); setMonth('all') }}><option value="all">Alle Jahre</option>{years.map((item) => <option value={item} key={item}>{item}</option>)}</select><ChevronDown aria-hidden="true" /></label>
+        <label className="select-field select-field--compact"><span className="sr-only">Rechnungsmonat</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Alle Monate</option>{availableMonths.map((value) => <option key={value} value={value}>{monthLabel(value)}</option>)}</select><ChevronDown aria-hidden="true" /></label>
       </section>
 
-      <div className="invoice-status-filters" role="group" aria-label="Statusfilter" aria-describedby="invoice-status-count-hint">
+      <div ref={statusFiltersRef} className="invoice-status-filters" role="group" aria-label="Statusfilter" aria-describedby="invoice-status-count-hint">
         {statusFilters.map(({ value, label }) => <button key={value} type="button" className={`invoice-filter-chip invoice-filter-chip--${value}`} aria-pressed={status === value} onClick={() => setStatus(value)}>{label} <span>{statusCounts.get(value)}</span></button>)}
       </div>
-      <p className="sr-only" id="invoice-status-count-hint">Die Statuszähler berücksichtigen Suche, Jahr und Archivfilter. Wähle einen Status, um die entsprechenden Rechnungen anzuzeigen.</p>
+      <p className="sr-only" id="invoice-status-count-hint">Die Statuszähler berücksichtigen Suche, Zeitraum und Archivfilter. Wähle einen Status, um die entsprechenden Rechnungen anzuzeigen.</p>
 
       {!state.invoices.length ? (
         <section className="surface">
@@ -213,8 +260,8 @@ export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo,
       ) : (
         <div className={`invoice-workspace ${selected ? 'invoice-workspace--detail' : ''}`}>
           <section className="surface invoice-list-card">
-            <div className="invoice-list-summary"><span role="status">{filtered.length} Ergebnisse · {months.length} {months.length === 1 ? 'Monat' : 'Monate'}</span><div className="button-row">{months.length > 1 && <><button className="button button--text" type="button" onClick={() => setCollapsedMonths({})}>Alle Monate öffnen</button><button className="button button--text" type="button" onClick={(event) => { setMenu(null); detailTriggerRef.current = event.currentTarget; setCollapsedMonths((current) => ({ ...current, ...Object.fromEntries(months.map(({ key }) => [key, key !== currentMonth])) })) }}>Ältere Monate einklappen</button></>}{(search || status !== 'all' || year !== 'all' || showArchived) && <button className="button button--text" onClick={() => { setSearch(''); setStatus('all'); setYear('all'); setShowArchived(false) }}>Filter zurücksetzen</button>}</div></div>
-            <div className="table-scroll invoice-month-scroll" tabIndex={0} role="region" aria-label="Rechnungsliste nach Monaten">
+            <div className="invoice-list-summary"><span role="status">{filtered.length} Ergebnisse · {months.length} {months.length === 1 ? 'Monat' : 'Monate'}</span><div className="button-row">{months.length > 1 && <><button className="button button--text" type="button" onClick={() => setCollapsedMonths({})}>Alle Monate öffnen</button><button className="button button--text" type="button" onClick={(event) => { setMenu(null); detailTriggerRef.current = event.currentTarget; setCollapsedMonths((current) => ({ ...current, ...Object.fromEntries(months.map(({ key }) => [key, key !== currentMonth])) })) }}>Ältere Monate einklappen</button></>}{(search || status !== 'all' || year !== 'all' || month !== 'all' || showArchived) && <button className="button button--text" onClick={() => resetFilters()}>Filter zurücksetzen</button>}</div></div>
+            <div ref={listScroll} onScroll={(event) => { if (visible) lastScrollTop.current = event.currentTarget.scrollTop }} className="table-scroll invoice-month-scroll" tabIndex={0} role="region" aria-label="Rechnungsliste nach Monaten">
               <table className="data-table invoice-list-table">
                 <thead><tr><th>Rechnung <span className="sr-only">(Rechnungsdatum, neueste zuerst)</span></th><th>Empfänger / Lernende</th><th>Zeitraum</th><th>Status</th><th className="align-right">Betrag</th><th><span className="sr-only">Aktion</span></th></tr></thead>
                 {months.map((month) => <tbody key={month.key}>
@@ -222,15 +269,14 @@ export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo,
                     <ChevronDown aria-hidden="true" /><strong>{month.label}</strong><span>{month.entries.length} {month.entries.length === 1 ? 'Rechnung' : 'Rechnungen'}</span><b>{euro.format(month.total)}</b>
                   </button></th></tr>
                   {!collapsedMonths[month.key] && month.entries.map((invoice) => {
-                  const index = invoiceIndices.get(invoice.id) ?? 0
                   const actualStatus = effectiveStatus(invoice)
                   const period = invoice.versionId ? invoice.period : billingPeriodFromItems(invoice.items, invoice.invoiceDate)
                   return (
-                    <tr style={staggerStyle(index)} className={`invoice-data-row ${invoice.id === selectedId ? 'is-selected' : ''}${entrance && index < 8 ? ' motion-fade motion-stagger page-entry' : ''}`} key={invoice.id} onClick={() => openDetails(invoice)}>
-                      <td><button ref={(node) => { if (node && invoice.id === selectedId && !detailTriggerRef.current) detailTriggerRef.current = node }} className="button button--text invoice-detail-link" type="button" onClick={(event) => { event.stopPropagation(); openDetails(invoice, event.currentTarget) }}>{invoice.number ?? 'Entwurf'}</button>{invoice.versionId && !isActiveClaim(state, invoice) && <small>Ersetzt</small>}<small>{formatDate(invoice.invoiceDate)}</small><StatusChip className="invoice-cell-status" status={actualStatus}><i />{statusLabel[actualStatus]}</StatusChip></td>
+                    <tr className={`invoice-data-row ${invoice.id === selectedId ? 'is-selected' : ''}`} key={invoice.id} onClick={(event) => openDetails(invoice, event.currentTarget.querySelector<HTMLButtonElement>('.invoice-detail-link'))}>
+                      <td><button className="button button--text invoice-detail-link" aria-current={invoice.id === selectedId ? true : undefined} type="button" onClick={(event) => { event.stopPropagation(); openDetails(invoice, event.currentTarget) }}>{invoice.number ?? 'Entwurf'}</button>{invoice.versionId && !isActiveClaim(state, invoice) && <small>Ersetzt</small>}<small>{formatDate(invoice.invoiceDate)}</small><StatusChip className="invoice-cell-status" status={actualStatus}>{statusLabel[actualStatus]}</StatusChip></td>
                       <td>{guardianName(invoice, state.guardians, state.students)}<small>{invoice.status === 'draft' && !(invoice.snapshot ?? invoice.draftPrintSnapshot)?.students.some((student) => student.name) ? 'Noch keine Lernenden gewählt' : studentName(invoice, state.students)}</small></td>
                       <td>{period}</td>
-                      <td><StatusChip status={actualStatus}><i />{statusLabel[actualStatus]}</StatusChip></td>
+                      <td><StatusChip status={actualStatus}>{statusLabel[actualStatus]}</StatusChip></td>
                       <td className="align-right"><strong>{euro.format(invoiceTotal(invoice))}</strong></td>
                       <td className="invoice-row-actions" onClick={(event) => event.stopPropagation()}>
                         <div className="invoice-row-menu">
@@ -248,10 +294,12 @@ export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo,
           {selected && (
             <InvoiceDetail
               invoice={selected}
+              visible={visible}
               state={state}
               onClose={closeDetails}
               onEdit={() => onEdit(selected)}
               onDuplicate={() => onDuplicate(selected)}
+              onNextPeriod={() => onNextPeriod(selected)}
               onDelete={() => onDelete(selected)}
               onSetStatus={(next, paymentDay) => onSetStatus(selected, next, paymentDay)}
               onPrint={() => onPrint(selected)}
@@ -283,98 +331,3 @@ export function Invoices({ state, initialStatus = 'all', onNavigate, onLoadDemo,
     </div>
   )
 }
-
-function InvoiceDetail({ invoice, state, onClose, onEdit, onDuplicate, onDelete, onSetStatus, onPrint, onSelect, onCorrection, onAllocatePayment, onResolveConflicts }: DocumentHistoryActions & {
-  invoice: Invoice
-  state: AppState
-  onSelect: (id: string) => void
-  onClose: () => void
-  onEdit: () => void
-  onDuplicate: () => void
-  onDelete: () => void
-  onSetStatus: (status: InvoiceStatus, paymentDay?: string) => void
-  onPrint: () => void
-}) {
-  const detailRef = useRef<HTMLElement>(null)
-  const detailEntrance = usePageEntrance(invoice.id)
-  useDetailMotion(detailRef, invoice)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
-  const status = effectiveStatus(invoice)
-  const version = versionFor(state, invoice)
-  const unresolved = Boolean(version?.conflicts.length && !state.invoiceAdministration.find((entry) => entry.versionId === version.id)?.resolutions.length)
-  const unassignedPayments = version && isActiveClaim(state, invoice) && state.payments.some((payment) => (
-    state.documentVersions.some((entry) => entry.id === payment.sourceVersionId && entry.originalId === version.originalId)
-    && payment.allocations.at(-1)?.versionId !== version.id
-  ))
-  const period = invoice.versionId ? invoice.period : billingPeriodFromItems(invoice.items, invoice.invoiceDate)
-  const payment = state.payments.find((entry) => entry.allocations.at(-1)?.versionId === invoice.versionId && entry.amountCents === invoiceTotalCents(invoice))
-  const [paymentDay, setPaymentDay] = useState('')
-
-  useEffect(() => {
-    setPaymentDay(payment?.paymentDayStatus === 'confirmed' ? payment.paidAt ?? '' : '')
-  }, [invoice.id, payment?.id, payment?.paidAt, payment?.paymentDayStatus])
-
-  useEffect(() => {
-    closeButtonRef.current?.focus()
-  }, [invoice.id])
-
-  return (
-    <aside ref={detailRef} className={`surface invoice-detail${detailEntrance ? ' motion-rise page-entry' : ''}`} aria-label={`Details zu ${invoice.number ?? 'Entwurf'}`}>
-      <header className="invoice-detail__header">
-        <div><p className="eyebrow">Rechnung</p><h2>{invoice.number ?? 'Entwurf'}</h2><p>{guardianName(invoice, state.guardians, state.students)}</p></div>
-        <button ref={closeButtonRef} className="icon-button" type="button" onClick={onClose} aria-label="Detailansicht schließen">×</button>
-      </header>
-      <div className="invoice-detail__amount"><strong>{euro.format(invoiceTotal(invoice))}</strong><StatusChip status={status}><i />{statusLabel[status]}</StatusChip></div>
-      <dl className="detail-list">
-        <div><dt><CalendarDays aria-hidden="true" /> Leistungszeitraum</dt><dd>{period}</dd></div>
-        <div><dt>Rechnungsdatum</dt><dd>{formatDateLong(invoice.invoiceDate)}</dd></div>
-        <div><dt>Fällig am</dt><dd>{formatDateLong(invoice.dueDate)}</dd></div>
-        <div><dt>Unterricht für</dt><dd>{studentName(invoice, state.students)}</dd></div>
-        <div><dt>Positionen</dt><dd>{invoice.items.length}</dd></div>
-      </dl>
-
-      <div className="detail-actions">
-        {!isFinalizedInvoice(invoice) ? (
-          <>{invoice.recipientStrategy === 'separate' && !invoice.correction ? <p className="notice" role="status">Historischer Aufteilungsentwurf: Bitte öffnen, alle Angaben prüfen und ausdrücklich als gemeinsamen Entwurf übernehmen. Eine direkte Finalisierung ist gesperrt.</p> : <button className="button button--tonal" type="button" onClick={() => onSetStatus('sent')}><Send aria-hidden="true" /> Finalisieren</button>}<button className="button button--tonal" type="button" onClick={onPrint}><Printer aria-hidden="true" /> Vorschau</button><button className="button button--text" type="button" onClick={onEdit}><Edit3 aria-hidden="true" /> Bearbeiten</button></>
-        ) : (
-          <><button className="button button--tonal" onClick={onPrint}><Printer aria-hidden="true" /> PDF / Drucken</button><InvoiceCorrection key={invoice.id} state={state} invoice={invoice} onSelect={onSelect} onCorrection={onCorrection} /></>
-        )}
-        {isFinalizedInvoice(invoice) && <div className="status-editor">
-          <span className="status-editor__label" id={`invoice-status-${invoice.id}`}>Forderungsstatus</span>
-          <div className="status-editor__choices" role="group" aria-labelledby={`invoice-status-${invoice.id}`}>
-            <button className="button button--tonal" type="button" aria-pressed={status === 'sent' || status === 'overdue'} onClick={() => onSetStatus('sent')}>Versendet / offen</button>
-          </div>
-          <div className="payment-day-editor">
-            <label htmlFor={`payment-day-${invoice.id}`}>Tatsächlicher Zahlungstag</label>
-            <input id={`payment-day-${invoice.id}`} type="date" value={paymentDay} onChange={(event) => setPaymentDay(event.target.value)} />
-            {payment?.paymentDayStatus === 'unknown' && <p className="field-hint" role="status">Zahlungsdatum unbekannt{payment.legacyPaymentDay ? ` · bisheriger unbestätigter Wert: ${payment.legacyPaymentDay}` : ''}. Erfasst am {payment.recordedAt}.</p>}
-            {status === 'paid'
-              ? <button className="button button--tonal" type="button" disabled={!paymentDay} onClick={() => onSetStatus('paid', paymentDay)}>Zahlungstag korrigieren</button>
-              : <button className="button button--tonal" type="button" disabled={!paymentDay} onClick={() => onSetStatus('paid', paymentDay)}>Vollzahlung erfassen</button>}
-          </div>
-        </div>}
-      </div>
-
-      {unresolved && <p className="notice" role="alert">Historische Abweichungen müssen vor der Finalisierung einer Korrektur geklärt werden. Die Angaben und „Ergebnis der Klärung“ stehen unter „Details“.</p>}
-      {unassignedPayments && <p className="notice" role="status">Bestehende Zahlungen sind diesem Beleg nicht zugeordnet. Prüfe die Zahlungszuordnung unter „Details“, bevor du eine weitere Zahlung erfasst.</p>}
-      {version && <details key={invoice.id} open={unresolved}>
-        <summary>Details</summary>
-        <DocumentHistory state={state} invoice={invoice} onSelect={onSelect} onAllocatePayment={onAllocatePayment} onResolveConflicts={onResolveConflicts} />
-      </details>}
-      {invoice.status === 'draft' && invoice.correction && <p>Korrekturentwurf. Das Original und seine Nummer bleiben erhalten. Fehlende Personen bitte im Editor ausdrücklich neu zuordnen.</p>}
-      {needsHistoricalSplitReview(state, invoice) && <p className="notice" role="status">Historische Aufteilung ungeklärt: Dieser übernommene Beleg wird nicht automatisch zusammengelegt oder umgeschrieben. Prüfe Empfänger, Lernende, Positionen und Betrag; notwendige Änderungen erfolgen über den Korrekturweg.</p>}
-      {isFinalizedInvoice(invoice) && <p className="field-hint" role="status">{FINALIZED_INVOICE_BLOCKED}</p>}
-
-      {invoice.status === 'draft' && <section className="position-summary">
-        <h3>Positionen</h3>
-        {invoice.items.map((item) => <div key={item.id}><span>{item.description}<small>{formatDate(item.serviceDate)} · {item.quantity.toLocaleString('de-DE')} {item.unit}</small></span><strong>{euro.format(outputItemTotal(invoice, item))}</strong></div>)}
-      </section>}
-
-      <footer className="invoice-detail__footer">
-        <button className="button button--text" onClick={onDuplicate}><Copy aria-hidden="true" /> Duplizieren</button>
-        <button className="button button--text button--danger-text" onClick={onDelete}><Trash2 aria-hidden="true" /> {isFinalizedInvoice(invoice) ? state.invoiceAdministration.find((admin) => admin.versionId === invoice.versionId)?.archived ? 'Aus Archiv holen' : 'Archivieren' : 'Löschen'}</button>
-      </footer>
-    </aside>
-  )
-}
-

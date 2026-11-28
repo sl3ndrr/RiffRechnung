@@ -1,10 +1,12 @@
 import { defineConfig } from '@playwright/test'
+import { testOrigin, testPort } from './tests/browser/testOrigin'
 
 export default defineConfig({
   testDir: './tests/browser',
+  outputDir: 'test-results/browser',
   timeout: 30_000,
   // Contexts and testInfo artifacts are isolated. Three CI workers leave room
-  // for migrations and audit after the expanded PDF suite in the ten-minute job.
+  // for PDF checks and audit after the expanded PDF suite in the ten-minute job.
   workers: process.env.CI ? 3 : 1,
   retries: 0,
   reporter: [
@@ -13,7 +15,7 @@ export default defineConfig({
     ['./scripts/browser-failures.mjs'],
   ],
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: testOrigin,
     reducedMotion: process.env.RIFF_REDUCED_MOTION === 'no-preference' ? 'no-preference' : 'reduce',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
@@ -21,7 +23,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: ['**/fallback.spec.ts', '**/historical-migration.spec.ts', '**/build-smoke.spec.ts'],
+      testIgnore: ['**/fallback.spec.ts', '**/build-smoke.spec.ts'],
       use: { browserName: 'chromium', channel: 'chromium', colorScheme: 'light' },
     },
     {
@@ -52,8 +54,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
+    command: `npm run dev -- --host 127.0.0.1 --port ${testPort} --strictPort`,
+    url: testOrigin,
     reuseExistingServer: false,
   },
 })

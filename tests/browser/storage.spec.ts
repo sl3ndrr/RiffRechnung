@@ -1,10 +1,11 @@
+import { LAST_BACKUP_AT_KEY } from '../../src/lib/storageFormat'
+import { testOrigin } from './testOrigin'
 import { confirmBackupImport } from './navigation'
 import { test, expect, type Page } from '@playwright/test'
-import { waitForThemeMotion } from './themeMotion'
 import { readFile } from 'node:fs/promises'
 import { emptyState } from '../../src/lib/defaults'
-import { serializeBackup, STORAGE_KEY } from '../../src/lib/storage'
-import { documentAt, documentDraft, documentFamily, legacyVersionedFixture } from '../documentFixtures'
+import { serializeBackup, STORAGE_KEY, PREVIOUS_STORAGE_KEY } from '../../src/lib/storage'
+import { documentAt, documentDraft, documentFamily } from '../documentFixtures'
 import { saveInvoiceDraft } from '../../src/lib/invoiceActions'
 
 async function settings(page: Page) {
@@ -40,7 +41,6 @@ test('AP3: Dateiimport ersetzt den Bestand mit einem Dialog; Abbrechen und Fehle
   await expect(
     dialog.getByText('Ersetzt den aktuellen Stand (1 Rechnungen, 4 Personen).', { exact: true }),
   ).toBeVisible()
-  await expect(dialog.getByText(/Ohne Bestands-ID/)).toBeVisible()
   await expect(dialog.locator('details')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
   await expect(dialog).toHaveCount(0)
@@ -56,16 +56,11 @@ test('AP3: Dateiimport ersetzt den Bestand mit einem Dialog; Abbrechen und Fehle
   await input.setInputFiles({
     ...file,
     name: 'altformat.json',
-    buffer: Buffer.from(JSON.stringify(legacyVersionedFixture(current, 10))),
+    buffer: Buffer.from(JSON.stringify({ ...current, schemaVersion: 15 })),
   })
-  const details = dialog.locator('details').filter({ has: page.getByText('Details', { exact: true }) })
-  await expect(details).not.toHaveAttribute('open')
-  await expect(dialog.getByRole('button', { name: 'Unveränderte Originaldatei exportieren' })).not.toBeVisible()
-  await dialog.getByText('Details', { exact: true }).click()
-  await expect(dialog.getByRole('table')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toContainText('kein unterstütztes Backup-Format')
+  await expect(dialog.getByRole('button', { name: 'Wiederherstellen', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Unveränderte Originaldatei exportieren' })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Bericht mit bereinigten Daten exportieren' })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Geprüften Bestand separat exportieren' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   expect(await stored(page)).toBe(before)
@@ -89,24 +84,23 @@ test('AP3: Dateiimport ersetzt den Bestand mit einem Dialog; Abbrechen und Fehle
   expect(await stored(page)).toBe(restored)
 })
 
-test('AP3: Warnungen bleiben vor den eingeklappten Migrationsdetails sichtbar', async ({ page }) => {
+test('Manipuliertes Backup zeigt den Feldfehler im Dialog und bietet keine Übernahme an', async ({ page }) => {
   const issued = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
-  const old = legacyVersionedFixture(issued, 14)
-  old.invoices[0].snapshot.recipients[0].email = 'ungültig@@example.org'
-  old.documentVersions[0].outputSnapshot.recipients[0].email = 'ungültig@@example.org'
+  const old = structuredClone(issued)
+  old.invoices[0].snapshot!.recipients[0].email = 'ungültig@@example.org'
+  old.guardians[0].email = 'ungültig@@example.org'
   await page.goto('/')
   await settings(page)
   await page.locator('#backup input[type=file]').setInputFiles({
-    name: 'historische-mailbox.json',
+    name: 'manipuliertes-backup.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(old)),
   })
   const dialog = page.getByRole('dialog', { name: 'Backup wiederherstellen', exact: true })
-  await expect(dialog.getByRole('alert')).toContainText('ist keine unterstützte Mailbox')
+  await expect(dialog.getByRole('alert')).toContainText('guardians[0].email')
   await expect(dialog.getByRole('alert')).toBeVisible()
-  await expect(dialog.getByText('Details', { exact: true })).toBeVisible()
-  await expect(dialog.locator('details').first()).not.toHaveAttribute('open')
-  await expect(dialog.getByRole('button', { name: 'Wiederherstellen', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Wiederherstellen', exact: true })).toHaveCount(0)
+  expect(await stored(page)).toBeNull()
 })
 
 test.describe('AP3: Backup-Export in lokaler Zeit', () => {
@@ -120,7 +114,6 @@ test.describe('AP3: Backup-Export in lokaler Zeit', () => {
     await expect(page.getByRole('button', { name: 'Vorherigen lokalen Stand prüfen' })).not.toBeVisible()
     await advanced.getByText('Erweitert', { exact: true }).click()
     await expect(page.getByRole('button', { name: 'Vorherigen lokalen Stand prüfen' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Wiederherstellungsarchiv exportieren' })).toBeVisible()
     const downloading = page.waitForEvent('download')
     await page.getByRole('button', { name: 'JSON exportieren', exact: true }).click()
     expect((await downloading).suggestedFilename()).toBe('riffrechnung-backup-2026-01-02-0004.json')
@@ -128,9 +121,7 @@ test.describe('AP3: Backup-Export in lokaler Zeit', () => {
       page.getByText('Backup-Datei wird heruntergeladen. Bitte im Download-Ordner prüfen.', { exact: true }),
     ).toBeVisible()
     await expect(page.locator('.backup-indicator')).toContainText('Letzter JSON-Export:')
-    expect(await page.evaluate(() => localStorage.getItem('riffrechnung-v4-last-export-at'))).toBe(
-      '2026-01-01T15:04:00.000Z',
-    )
+    expect(await page.evaluate((key) => localStorage.getItem(key), LAST_BACKUP_AT_KEY)).toBe('2026-01-01T15:04:00.000Z')
   })
 })
 
@@ -218,12 +209,7 @@ test('echter Browser: beschädigte Rohdaten exportieren, Backup bestätigen, per
     'Aus Backup wiederhergestellt',
   )
   expect(await stored(page)).toBe(raw)
-  const archives = await page.evaluate(() =>
-    Object.keys(localStorage)
-      .filter((key) => key.includes('-recovery-'))
-      .map((key) => JSON.parse(localStorage.getItem(key)!)),
-  )
-  expect(archives[0].previousRaw).toBe(corrupt)
+  expect(await page.evaluate((key) => localStorage.getItem(key), PREVIOUS_STORAGE_KEY)).toBeNull()
 })
 
 test('echter Browser: isolierte Demo mit realem OPFS-Handle und IndexedDB erhält Echtbestand und Dateien', async ({
@@ -236,7 +222,7 @@ test('echter Browser: isolierte Demo mit realem OPFS-Handle und IndexedDB erhäl
   let context = await playwright.chromium.launchPersistentContext(profile, {
     channel: 'chromium',
     headless: true,
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: testOrigin,
   })
   let page = await context.newPage()
   try {
@@ -326,7 +312,7 @@ test('echter Browser: isolierte Demo mit realem OPFS-Handle und IndexedDB erhäl
     context = await playwright.chromium.launchPersistentContext(profile, {
       channel: 'chromium',
       headless: true,
-      baseURL: 'http://127.0.0.1:4173',
+      baseURL: testOrigin,
     })
     page = await context.newPage()
     await page.goto('/')
@@ -392,7 +378,7 @@ test('P04: Verwerfen speichert nichts; Darstellung und Demo-Wechsel respektieren
   const before = await stored(page)
   await page.getByLabel('Name / Geschäftsbezeichnung', { exact: true }).fill('Nicht speichern')
   await page.locator('.theme-picker label').filter({ hasText: 'Dunkel' }).click()
-  await waitForThemeMotion(page)
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.locator('label.switch-row').filter({ hasText: 'Bewegungen reduzieren' }).click()
   expect(await stored(page)).toBe(before)
   await page.getByRole('button', { name: 'Demo verlassen', exact: true }).click()
@@ -467,4 +453,46 @@ test('P04: genau ein ausdrücklicher Speicherversuch; Änderungen während einer
   await save(page)
   expect(JSON.parse((await stored(page))!).data.settings.issuer.name).toBe('Spätere Eingabe')
   expect(JSON.parse((await stored(page))!).revision).toBe(2)
+})
+
+test('Alter Bestand und Exportzeit bleiben beim Neustart, Parallelbetrieb und Reset getrennt', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/')
+  const old = {
+    'gitarrenrechnungen-state-v2': 'synthetischer Altbestand',
+    'riffrechnung-state-v4': '{ "schemaVersion": 15 }\r\n',
+    'riffrechnung-state-v4-previous': 'alter Vorgänger',
+    'riffrechnung-v4-last-export-at': '2026-09-01T00:00:00.000Z',
+    'riffrechnung-theme-hint': 'dark',
+  }
+  await page.evaluate((entries) => {
+    Object.entries(entries).forEach(([key, value]) => localStorage.setItem(key, value))
+  }, old)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Willkommen bei RiffRechnung', exact: true })).toBeVisible()
+  expect(await stored(page)).toBeNull()
+  await settings(page)
+  expect(await page.evaluate((key) => localStorage.getItem(key), LAST_BACKUP_AT_KEY)).toBeNull()
+  const oldTab = await context.newPage()
+  await oldTab.goto('/')
+  await oldTab.evaluate(() => localStorage.setItem('riffrechnung-state-v4', 'Schreiben im alten Tab'))
+  old['riffrechnung-state-v4'] = 'Schreiben im alten Tab'
+  await page.getByLabel('Name / Geschäftsbezeichnung', { exact: true }).fill('Neuer Arbeitsbereich')
+  await save(page)
+  expect(JSON.parse((await stored(page))!).data.settings.issuer.name).toBe('Neuer Arbeitsbereich')
+  await page.getByRole('button', { name: 'Daten zurücksetzen', exact: true }).click()
+  const reset = page.getByRole('alertdialog')
+  await reset.getByRole('checkbox').check()
+  await reset.getByRole('button', { name: 'Endgültig zurücksetzen' }).click()
+  await expect(reset).toHaveCount(0)
+  expect(await stored(page)).toBeNull()
+  expect(
+    await page.evaluate(
+      (keys) => Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])),
+      Object.keys(old),
+    ),
+  ).toEqual(old)
+  await oldTab.close()
 })

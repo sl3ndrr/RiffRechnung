@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { AppState, InvoicePayment } from '../src/types'
-import { calendarDaysBetween } from '../src/lib/calendar'
+import { calendarDaysBetween, localToday } from '../src/lib/calendar'
 import { dashboardStats, type DashboardStats } from '../src/lib/dashboardStats'
 import { createDemoState, emptyState } from '../src/lib/defaults'
 import {
@@ -18,7 +18,7 @@ import { invoiceTotalCents, sumCents } from '../src/lib/money'
 import { parseBackup, serializeBackup } from '../src/lib/storage'
 import { parseDate } from '../src/lib/utils'
 import { validateBackupState } from '../src/lib/validation'
-import { documentAt, documentDraft, documentFamily, editable, legacyFixture } from './documentFixtures'
+import { documentAt, documentDraft, documentFamily, editable } from './documentFixtures'
 
 const now = parseDate('2026-09-16')
 function issue(state = documentFamily(), invoiceDate = '2026-09-01', dueDate = '2026-09-15', price = 30): AppState {
@@ -47,12 +47,20 @@ function payment(state: AppState, id: string, amountCents: number, paidAt: strin
     allocations: [{ versionId, at: documentAt, reason: 'Synthetische Teilzahlung' }],
   }
 }
-function assertInvariants(state: AppState, stats: DashboardStats) {
+function assertInvariants(state: AppState, stats: DashboardStats, reference: Date) {
   assert.deepEqual(
     stats.monthly.months.map((month) => month.month),
     Array.from({ length: 12 }, (_, i) => i + 1),
   )
   assert.equal(sumCents(stats.monthly.months.map((month) => month.cents)), stats.paid.yearCents)
+  const referenceMonth = localToday(reference).slice(0, 7)
+  const currentPayments = state.payments.filter(
+    (payment) => payment.paymentDayStatus === 'confirmed' && payment.paidAt?.startsWith(referenceMonth),
+  )
+  assert.deepEqual(stats.paid.currentMonth, {
+    count: currentPayments.length,
+    cents: sumCents(currentPayments.map(({ amountCents }) => amountCents)),
+  })
   assert.equal(
     stats.paid.yearCents,
     sumCents(
@@ -95,14 +103,19 @@ function checkedStats(state: AppState, reference = now, year?: number): Dashboar
   const before = structuredClone(state)
   const stats = dashboardStats(state, reference, year)
   assert.deepEqual(state, before)
-  assertInvariants(state, stats)
+  assertInvariants(state, stats, reference)
   return stats
 }
 
 test('3.AP2: leerer Bestand und ein gewähltes Jahr ohne Zahlungen', () => {
   const state = emptyState(),
     stats = checkedStats(state)
-  assert.deepEqual(stats.paid, { yearCents: 0, allTimeCents: 0, withoutConfirmedDay: { count: 0, cents: 0 } })
+  assert.deepEqual(stats.paid, {
+    currentMonth: { count: 0, cents: 0 },
+    yearCents: 0,
+    allTimeCents: 0,
+    withoutConfirmedDay: { count: 0, cents: 0 },
+  })
   assert.deepEqual(stats.open, { count: 0, totalCents: 0, overdueCount: 0, overdueCents: 0, items: [] })
   assert.deepEqual(stats.drafts, { count: 0, totalCount: 0, totalCents: 0, uncalculableCount: 0 })
   assert.deepEqual(stats.people, { guardians: 0, students: 0, activeStudents: 0 })
@@ -211,7 +224,12 @@ test('3.AP2: unbekannte Tage bleiben separat; bestätigte Teilzahlungen zählen 
   ]
   assert.equal(confirmedPaymentDay(state, state.invoices[0].versionId!), undefined)
   const stats = checkedStats(state)
-  assert.deepEqual(stats.paid, { yearCents: 1000, allTimeCents: 3000, withoutConfirmedDay: { count: 1, cents: 2000 } })
+  assert.deepEqual(stats.paid, {
+    currentMonth: { count: 1, cents: 1000 },
+    yearCents: 1000,
+    allTimeCents: 3000,
+    withoutConfirmedDay: { count: 1, cents: 2000 },
+  })
   assert.deepEqual(stats.monthly.months[8], { month: 9, cents: 1000, paymentCount: 1 })
   assert.deepEqual(stats.monthly.availableYears, [2026])
   assert.equal(stats.open.count, 0)
@@ -253,6 +271,35 @@ test('3.AP2: Korrekturentwurf lässt den ursprünglichen offenen oder bezahlten 
     assert.deepEqual(stats.open, before.open)
     assert.deepEqual(stats.drafts, { count: 1, totalCount: 1, totalCents: 3000, uncalculableCount: 0 })
   }
+})
+
+test('Der laufende Monat folgt zwei bestätigten Teilzahlungen auch nach einer Umbuchung und bei anderem Diagrammjahr', () => {
+  let state = issue()
+  const older = state.invoices[0]
+  state = issue(state, '2026-09-01', '2026-09-20', 40)
+  state.payments = [
+    payment(state, 'september-first', 1001, '2026-09-03'),
+    payment(state, 'september-next', 499, '2026-09-11'),
+    payment(state, 'another-year', 900, '2025-09-03'),
+  ]
+  state = createCorrectionDraft(state, older.id, 'Leistungstext korrigieren', documentAt)
+  const before = checkedStats(state, now, 2025)
+  assert.deepEqual(before.paid.currentMonth, { count: 2, cents: 1500 })
+  assert.equal(before.paid.yearCents, 900)
+  assert.equal(before.open.totalCents, 4600)
+  assert.equal(before.open.overdueCents, 3000)
+  assert.equal(before.drafts.totalCount, 1)
+
+  state = allocatePayment(state, 'september-next', null, 'Zuordnung des Bankeingangs prüfen', documentAt)
+  const after = checkedStats(state, now, 2025)
+  assert.deepEqual(after.paid, before.paid)
+  assert.equal(after.open.totalCents, 5099)
+  assert.equal(after.open.overdueCents, 3000)
+  assert.equal(after.open.items[0].invoiceId, older.id)
+
+  const source = state.invoices[1].versionId!
+  state = allocatePayment(state, 'september-next', source, 'Bankeingang wieder zuordnen', documentAt)
+  assert.deepEqual(checkedStats(state, now, 2025), before)
 })
 
 test('3.AP2: finalisierte Korrektur ersetzt nur den Anspruch; Zuordnung zählt den Geldfluss nie doppelt', () => {
@@ -340,7 +387,7 @@ test('3.AP2: unberechenbare Entwürfe zählen ausschließlich im gesonderten Zä
   assert.deepEqual(stats.drafts, { count: 1, totalCount: 2, totalCents: 758, uncalculableCount: 1 })
   assert.equal(stats.open.count, 0)
   assert.deepEqual(state, before)
-  assertInvariants(state, stats)
+  assertInvariants(state, stats, now)
 })
 
 test('3.AP2: niedrigere Korrektur mit bestehender Überzahlung erzeugt keinen negativen Rest', () => {
@@ -406,28 +453,15 @@ test('3.AP2: zukünftige Rechnungen zeigen keine negativen Tage', () => {
   assert.equal(item.isOverdue, false)
 })
 
-test('3.AP2: historische legacy-output-Beträge und eingefrorene Namen bleiben maßgeblich', () => {
-  const old = legacyFixture(saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt))
-  old.invoices[0].items[0].quantity = 0.05
-  old.invoices[0].items[0].unitPrice = 0.7
-  let state = parseBackup(JSON.stringify(old))
-  assert.equal(state.documentVersions[0].amounts.source, 'legacy-output')
-  assert.equal(state.documentVersions[0].amounts.totalCents, 3)
-  assert.equal(
-    invoiceTotalCents({ items: state.invoices[0].items }),
-    4,
-    'heutige Neuberechnung würde das Original ändern',
-  )
-  state.guardians[0].name = 'Heute umbenannt'
-  state.students[0].name = 'Heute anders'
-  let stats = checkedStats(state)
-  assert.equal(stats.open.totalCents, 3)
-  assert.equal(stats.open.items[0].recipientLabel, 'Empfaenger A')
-  assert.equal(stats.open.items[0].studentLabel, 'Testkind A')
-  state = changeInvoiceStatus(state, state.invoices[0].id, 'paid', documentAt, '2026-09-05')
-  stats = checkedStats(state)
-  assert.equal(stats.paid.yearCents, 3)
-  assert.equal(stats.open.count, 0)
+test('3.AP2: gesicherte Centbeträge und eingefrorene Namen bleiben nach Stammdatenänderung maßgeblich', () => {
+  const state = saveInvoiceDraft(documentFamily(), documentDraft(), true, documentAt)
+  state.guardians[0].name = 'Geänderter Name'
+  state.students[0].name = 'Geänderte Person'
+  const restored = parseBackup(serializeBackup(state))
+  const result = dashboardStats(restored, new Date('2026-09-30T12:00:00'))
+  assert.equal(result.open.totalCents, 758)
+  assert.match(JSON.stringify(result.open), /Empfaenger A|Testkind A/)
+  assert.doesNotMatch(JSON.stringify(result.open), /Geänderte/)
 })
 
 test('3.AP2: Demo-Daten erfüllen die Cent- und Anspruchsinvarianten auch nach Reload', () => {

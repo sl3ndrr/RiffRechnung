@@ -8,7 +8,7 @@
       (() => {
         let theme = 'system'
         try {
-          const hint = localStorage.getItem('riffrechnung-theme-hint')
+          const hint = localStorage.getItem('riffrechnung-v5-theme-hint')
           if (['light', 'dark', 'system'].includes(hint)) theme = hint
         } catch { /* Storage may be unavailable. */ }
         const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)

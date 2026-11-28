@@ -6,8 +6,7 @@ import { invoiceTotalCents, sumCents } from '../../src/lib/money'
 import { euro } from '../../src/lib/utils'
 import { selectedInvoices } from '../../src/lib/documents'
 
-const nav = (page: Page) =>
-  page.locator((page.viewportSize()?.width ?? 1280) <= 820 ? '.mobile-bottom-nav' : '.sidebar')
+const nav = (page: Page) => page.locator('.sidebar')
 async function seed(page: Page, raw: string) {
   await page.clock.setFixedTime(dashboardNow)
   await page.goto('/')
@@ -52,7 +51,7 @@ test('Reset: issued stock, cancel focus/trap, Escape, JSON backup, explicit conf
   await dialog.getByRole('checkbox').check()
   await final.click()
   await expect(page.locator('.dashboard-empty')).toBeVisible()
-  await expect(page.getByText('Alle lokalen Daten wurden gelöscht.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Der lokale Arbeitsbereich wurde zurückgesetzt.', { exact: true })).toBeVisible()
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBeNull()
   await page.reload()
   await expect(page.locator('.dashboard-empty')).toBeVisible()
@@ -129,3 +128,43 @@ for (const width of [1440, 390])
       }
     })
   }
+
+test('Rechnungsfilter, Listenposition und Rückgabefokus bleiben beim Bearbeiten und Ansichtswechsel erhalten', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await seed(page, serializeBackup(createDemoState(dashboardNow)))
+  const navigation = nav(page)
+  await navigation.getByRole('button', { name: 'Rechnungen', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: 'Rechnungen durchsuchen', exact: true })
+  await search.fill('Gitarrenunterricht')
+  const year = page.getByRole('combobox', { name: 'Jahr', exact: true })
+  await year.selectOption('2026')
+  const filters = page.getByRole('group', { name: 'Statusfilter' })
+  const draftStatus = filters.getByRole('button', { name: /^Entwurf / })
+  await draftStatus.click()
+  const openDraft = page.getByRole('button', { name: 'Entwurf', exact: true }).first()
+  await openDraft.press('Enter')
+  const detail = page.getByRole('complementary', { name: 'Details zu Entwurf', exact: true })
+  const edit = detail.getByRole('button', { name: 'Bearbeiten', exact: true })
+  await edit.press('Enter')
+  const editor = page.getByRole('dialog', { name: 'Entwurf bearbeiten', exact: true })
+  await editor.getByRole('button', { name: 'Als Entwurf speichern', exact: true }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(search).toHaveValue('Gitarrenunterricht')
+  await expect(draftStatus).toHaveAttribute('aria-pressed', 'true')
+  await detail.getByRole('button', { name: 'Detailansicht schließen', exact: true }).press('Enter')
+  await expect(openDraft).toBeFocused()
+
+  await filters.getByRole('button', { name: /^Alle / }).click()
+  const list = page.getByRole('region', { name: 'Rechnungsliste nach Monaten' })
+  await list.evaluate((node) => {
+    node.scrollTop = 300
+  })
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBe(300)
+  await navigation.getByRole('button', { name: 'Personen', exact: true }).click()
+  await navigation.getByRole('button', { name: 'Rechnungen', exact: true }).click()
+  await expect(search).toHaveValue('Gitarrenunterricht')
+  await expect(year).toHaveValue('2026')
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBe(300)
+})

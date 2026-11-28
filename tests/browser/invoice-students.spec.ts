@@ -6,7 +6,7 @@ import { saveStudentState } from '../../src/lib/commands'
 import { requireSuccess } from '../../src/lib/result'
 import { invoiceTotal } from '../../src/lib/money'
 import { parseBackup, serializeBackup, STORAGE_KEY } from '../../src/lib/storage'
-import { navigateToInvoices } from './navigation'
+import { invoiceNote, navigateToInvoices } from './navigation'
 
 async function seed(page: Page, state: AppState) {
   await page.goto('/')
@@ -70,7 +70,7 @@ for (const newFirst of [false, true])
     await second.getByLabel('Menge', { exact: true }).fill('1,25')
     await second.getByRole('combobox', { name: 'Einheit', exact: true }).selectOption('Pauschale')
     await second.getByRole('textbox', { name: 'Einzelpreis €', exact: true }).fill('17,35')
-    await editor.getByLabel('Freitext / Hinweis', { exact: true }).fill('Hinweis der Quelle')
+    await (await invoiceNote(editor)).fill('Hinweis der Quelle')
     await editor.getByRole('button', { name: 'Als Entwurf speichern', exact: true }).click()
     await expect(editor).not.toBeVisible()
     const source = structuredClone((await stateOf(page)).invoices[0])
@@ -99,7 +99,7 @@ for (const newFirst of [false, true])
     await expect(editor.getByRole('status').filter({ hasText: 'Rechnungsempfänger ergänzt' })).toBeVisible()
     await editor.getByLabel('Rechnungsdatum', { exact: true }).fill('2026-10-10')
     await expect(editor.getByLabel(/^Fällig am/)).toHaveValue('2026-10-24')
-    await editor.getByLabel('Freitext / Hinweis', { exact: true }).fill('Geänderter Hinweis der Kopie')
+    await (await invoiceNote(editor)).fill('Geänderter Hinweis der Kopie')
     expect(await itemValues(editor)).toEqual(values)
     await editor.getByRole('button', { name: 'Als Entwurf speichern', exact: true }).click()
     await expect(editor).not.toBeVisible()

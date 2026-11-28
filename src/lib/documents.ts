@@ -2,11 +2,11 @@ import { invoiceDraftFields } from './invoiceDrafts'
 import { assertOriginalsPreserved } from './safety'
 import { documentContent } from './documentProjection'
 export { documentContent } from './documentProjection'
-import { invoiceTotalCents, itemTotalCents, legacyItemCents } from './money'
+import { invoiceTotalCents, itemTotalCents } from './money'
 import type { AppState, DocumentVersion, Invoice, InvoiceDraft, InvoiceSnapshot, InvoicePayment } from '../types'
 import { canonical } from './canonical'
 import { copyItemsWithFreshIds, freshId } from './identities'
-import { billingPeriodFromItems, guardianName } from './invoiceOutput'
+import { billingPeriodFromItems } from './invoiceOutput'
 import { uid } from './identities'
 import { validateBackupState } from './validation'
 import { liveRecipient } from './recipients'
@@ -33,99 +33,33 @@ export function snapshotFor(
   }
 }
 
-// Historical imports use the frozen pre-P05 algorithm; new versions use exact cents.
-// The raw inputs, calculated output and any register evidence remain distinct.
-export function captureDocument(state: AppState, invoice: Invoice, id: string, historical: boolean): DocumentVersion {
-  const snapshot = structuredClone(invoice.snapshot ?? snapshotFor(state, invoice))
-  const registerEntries = state.voidedInvoiceNumbers.filter((entry) => entry.number === invoice.number)
-  const itemCents = invoice.items.map(historical ? legacyItemCents : itemTotalCents)
-  const legacyCalculatedTotalCents = historical
-    ? itemCents.reduce((sum, value) => sum + value, 0)
-    : invoiceTotalCents(invoice)
-  const totalCents = registerEntries.length ? Math.round(registerEntries[0].amount * 100) : legacyCalculatedTotalCents
+export function captureDocument(state: AppState, invoice: Invoice, id: string): DocumentVersion {
+  const totalCents = invoiceTotalCents(invoice)
   const parent =
     invoice.correction && state.documentVersions.find((version) => version.id === invoice.correction?.replacesId)
-  const version: DocumentVersion = {
+  return {
     id,
     invoiceId: invoice.id,
     originalId: parent?.originalId ?? id,
     replacesId: parent?.id ?? null,
     cancelsId: null,
     reason: invoice.correction?.reason ?? '',
-    provenance: historical ? 'oldest-available' : 'issued',
+    provenance: 'issued',
     sourceUpdatedAt: invoice.updatedAt,
     content: documentContent(invoice),
-    outputSnapshot: snapshot,
+    outputSnapshot: structuredClone(invoice.snapshot ?? snapshotFor(state, invoice)),
     outputPeriod: billingPeriodFromItems(invoice.items, invoice.invoiceDate),
     amounts: {
-      itemCents,
+      itemCents: invoice.items.map(itemTotalCents),
       totalCents,
-      legacyCalculatedTotalCents,
-      source: historical ? (registerEntries.length ? 'number-register' : 'legacy-output') : 'decimal-output',
-      calculation: historical ? 'legacy-v1' : 'decimal-v1',
+      legacyCalculatedTotalCents: totalCents,
+      source: 'decimal-output',
+      calculation: 'decimal-v1',
     },
     conflicts: [],
-    snapshotHistory: structuredClone(
-      state.historicalSnapshotCorrections.filter(
-        (event) => event.entityType === 'invoice' && event.entityId === invoice.id && event.snapshotCorrection,
-      ),
-    ),
-    registerEntries: structuredClone(registerEntries),
+    snapshotHistory: [],
+    registerEntries: [],
   }
-  const conflict = (path: string, message: string, ...values: unknown[]) =>
-    version.conflicts.push({ path, message, values: values.map((value) => JSON.stringify(value)) })
-  if (!invoice.snapshot)
-    conflict(
-      'snapshot',
-      'Kein historischer Snapshot vorhanden. Nur der jetzt verfügbare Ausgabestand konnte gesichert werden.',
-      null,
-      snapshot,
-    )
-  if (canonical(invoice.recipients) !== canonical(snapshot.recipients.map(({ type, id }) => ({ type, id }))))
-    conflict(
-      'recipients',
-      'Zuordnung und Snapshot-Empfänger widersprechen sich. Die Ausgabe verwendet den gesicherten Snapshot.',
-      invoice.recipients,
-      snapshot.recipients,
-    )
-  if (canonical(invoice.studentIds) !== canonical(snapshot.students.map((student) => student.id)))
-    conflict(
-      'studentIds',
-      'Zuordnung und Lernenden-Snapshot widersprechen sich.',
-      invoice.studentIds,
-      snapshot.students,
-    )
-  if (totalCents !== legacyCalculatedTotalCents)
-    conflict(
-      'amounts',
-      'Historischer Registerbetrag und bisherige Rechnungsausgabe weichen ab. Beide Beträge bleiben erhalten; Registerbetrag hat Vorrang.',
-      totalCents,
-      legacyCalculatedTotalCents,
-    )
-  if (historical && invoice.period !== version.outputPeriod)
-    conflict(
-      'period',
-      'Gespeicherter Zeitraum und bisherige Druckausgabe weichen ab. Beide Angaben bleiben erhalten.',
-      invoice.period,
-      version.outputPeriod,
-    )
-  for (const entry of registerEntries) {
-    const recipient = guardianName({ ...invoice, snapshot }, [])
-    if (entry.recipient !== recipient)
-      conflict(
-        'numberRegister.recipient',
-        'Registerempfänger und ausgegebener Snapshot-Empfänger widersprechen sich.',
-        entry.recipient,
-        recipient,
-      )
-    if (entry.invoiceDate !== invoice.invoiceDate || entry.sequence !== invoice.sequence || entry.year !== invoice.year)
-      conflict('numberRegister', 'Nummernregister und Rechnung widersprechen sich.', entry, {
-        invoiceDate: invoice.invoiceDate,
-        sequence: invoice.sequence,
-        year: invoice.year,
-      })
-  }
-  return version
 }
 
 export function versionFor(state: AppState, invoice: Invoice): DocumentVersion | undefined {

@@ -1,9 +1,9 @@
+import { ContactFields } from '../components/ContactFields'
 import { mailboxError, MAILBOX_ERROR } from '../lib/mailbox'
 import { useMemo, useState } from 'react'
 import { ChevronRight, Mail, MapPin, Pencil, Plus, Search, Trash2, UserRound, Users } from 'lucide-react'
 import type { AppState, Guardian, Student } from '../types'
 import { contactNameError } from '../lib/contactName'
-import { usePageEntrance, staggerStyle } from '../hooks/usePageEntrance'
 import { EmptyState } from '../components/EmptyState'
 import { Modal } from '../components/Modal'
 import { sortPeople } from '../lib/utils'
@@ -90,9 +90,6 @@ export function People({
       ),
     [needle, state.guardians],
   )
-
-  const studentEntrance = usePageEntrance(students)
-  const guardianEntrance = usePageEntrance(guardians)
 
   const closeGuardianForm = () => {
     setGuardianForm(null)
@@ -187,16 +184,12 @@ export function People({
               </div>
             </div>
             <div className="student-grid">
-              {students.map((student, index) => {
+              {students.map((student) => {
                 const linked = student.guardianIds.flatMap((id) =>
                   state.guardians.filter((guardian) => guardian.id === id),
                 )
                 return (
-                  <article
-                    style={staggerStyle(index)}
-                    className={`student-card${studentEntrance && index < 8 ? ' motion-fade motion-stagger page-entry' : ''}`}
-                    key={student.id}
-                  >
+                  <article className="student-card" key={student.id}>
                     <header>
                       <span className="avatar avatar--large">{student.name.slice(0, 1)}</span>
                       <span className="student-card__meta">
@@ -266,14 +259,10 @@ export function People({
               </div>
             </div>
             <div className="guardian-list">
-              {guardians.map((guardian, index) => {
+              {guardians.map((guardian) => {
                 const linkedStudents = state.students.filter((student) => student.guardianIds.includes(guardian.id))
                 return (
-                  <article
-                    style={staggerStyle(index)}
-                    className={`guardian-row${guardianEntrance && index < 8 ? ' motion-fade motion-stagger page-entry' : ''}`}
-                    key={guardian.id}
-                  >
+                  <article className="guardian-row" key={guardian.id}>
                     <span className="avatar avatar--warm">{guardian.name.slice(0, 1)}</span>
                     <div className="guardian-row__main">
                       <strong>{guardian.name}</strong>
@@ -360,58 +349,12 @@ export function People({
                   onChange={(event) => setGuardianForm({ ...guardianForm, name: event.target.value })}
                 />
               </label>
-              <label className="field">
-                <span>E-Mail</span>
-                <input
-                  type="text"
-                  inputMode="email"
-                  aria-invalid={Boolean(mailboxError(guardianForm.email))}
-                  value={guardianForm.email}
-                  onChange={(event) => setGuardianForm({ ...guardianForm, email: event.target.value })}
+              <div className="field--full">
+                <ContactFields
+                  contact={guardianForm}
+                  onChange={(contact) => setGuardianForm({ ...guardianForm, ...contact })}
                 />
-              </label>
-              <label className="field">
-                <span>Telefon</span>
-                <input
-                  type="tel"
-                  value={guardianForm.phone}
-                  onChange={(event) => setGuardianForm({ ...guardianForm, phone: event.target.value })}
-                />
-              </label>
-              <label className="field field--full">
-                <span>Straße & Hausnummer</span>
-                <input
-                  value={guardianForm.address.street}
-                  onChange={(event) =>
-                    setGuardianForm({
-                      ...guardianForm,
-                      address: { ...guardianForm.address, street: event.target.value },
-                    })
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>PLZ</span>
-                <input
-                  inputMode="numeric"
-                  value={guardianForm.address.postalCode}
-                  onChange={(event) =>
-                    setGuardianForm({
-                      ...guardianForm,
-                      address: { ...guardianForm.address, postalCode: event.target.value },
-                    })
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>Ort</span>
-                <input
-                  value={guardianForm.address.city}
-                  onChange={(event) =>
-                    setGuardianForm({ ...guardianForm, address: { ...guardianForm.address, city: event.target.value } })
-                  }
-                />
-              </label>
+              </div>
             </div>
           </form>
         )}
@@ -540,75 +483,10 @@ export function People({
               </fieldset>
             )}
             {studentForm.selfPayer && (
-              <div className="form-grid form-grid--2">
-                <p className="field field--full">Kontaktdaten und Anschrift sind optional.</p>
-                <label className="field">
-                  <span>E-Mail</span>
-                  <input
-                    type="text"
-                    inputMode="email"
-                    value={studentForm.contact?.email ?? ''}
-                    onChange={(event) =>
-                      setStudentForm({
-                        ...studentForm,
-                        contact: { ...(studentForm.contact ?? blankContact()), email: event.target.value },
-                      })
-                    }
-                  />
-                </label>
-                <label className="field">
-                  <span>Telefon</span>
-                  <input
-                    type="tel"
-                    value={studentForm.contact?.phone ?? ''}
-                    onChange={(event) =>
-                      setStudentForm({
-                        ...studentForm,
-                        contact: { ...(studentForm.contact ?? blankContact()), phone: event.target.value },
-                      })
-                    }
-                  />
-                </label>
-                <label className="field field--full">
-                  <span>Straße & Hausnummer</span>
-                  <input
-                    value={studentForm.contact?.address.street ?? ''}
-                    onChange={(event) => {
-                      const contact = studentForm.contact ?? blankContact()
-                      setStudentForm({
-                        ...studentForm,
-                        contact: { ...contact, address: { ...contact.address, street: event.target.value } },
-                      })
-                    }}
-                  />
-                </label>
-                <label className="field">
-                  <span>PLZ</span>
-                  <input
-                    value={studentForm.contact?.address.postalCode ?? ''}
-                    onChange={(event) => {
-                      const contact = studentForm.contact ?? blankContact()
-                      setStudentForm({
-                        ...studentForm,
-                        contact: { ...contact, address: { ...contact.address, postalCode: event.target.value } },
-                      })
-                    }}
-                  />
-                </label>
-                <label className="field">
-                  <span>Ort</span>
-                  <input
-                    value={studentForm.contact?.address.city ?? ''}
-                    onChange={(event) => {
-                      const contact = studentForm.contact ?? blankContact()
-                      setStudentForm({
-                        ...studentForm,
-                        contact: { ...contact, address: { ...contact.address, city: event.target.value } },
-                      })
-                    }}
-                  />
-                </label>
-              </div>
+              <ContactFields
+                contact={studentForm.contact ?? blankContact()}
+                onChange={(contact) => setStudentForm({ ...studentForm, contact })}
+              />
             )}
 
             <label className="switch-row">

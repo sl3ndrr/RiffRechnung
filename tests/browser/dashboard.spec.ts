@@ -1,3 +1,5 @@
+import { LAST_BACKUP_AT_KEY } from '../../src/lib/storageFormat'
+import { testOrigin } from './testOrigin'
 import { confirmBackupImport } from './navigation'
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
@@ -8,6 +10,9 @@ import { parseBackup, serializeBackup, STORAGE_KEY } from '../../src/lib/storage
 import { euro } from '../../src/lib/utils'
 import { documentAt, documentDraft } from '../documentFixtures'
 import { changeInvoiceStatus, saveInvoiceDraft } from '../../src/lib/invoiceActions'
+import { createCorrectionDraft } from '../../src/lib/documents'
+import { saveStudentState } from '../../src/lib/commands'
+import { requireSuccess } from '../../src/lib/result'
 import { dashboardFixture, dashboardManyOpen, dashboardNow } from '../dashboardFixtures'
 
 async function seed(page: Page, state: AppState) {
@@ -23,8 +28,8 @@ async function seed(page: Page, state: AppState) {
 
 const amount = (page: Page, title: string) =>
   page.getByRole('article', { name: title, exact: true }).locator('.dashboard-stat__value')
-const navigation = (page: Page) =>
-  page.locator((page.viewportSize()?.width ?? 1280) <= 820 ? '.mobile-bottom-nav' : '.sidebar')
+const navigation = (page: Page) => page.locator('.sidebar')
+const monthCard = 'Zahlungseingang September 2026'
 
 test('3.AP3: Startseite begrüßt den gespeicherten Vornamen und zeigt exakte Fixture-Zahlen', async ({ page }) => {
   await seed(page, dashboardFixture())
@@ -34,16 +39,13 @@ test('3.AP3: Startseite begrüßt den gespeicherten Vornamen und zeigt exakte Fi
     'aria-current',
     'page',
   )
-  await expect(amount(page, 'Bezahlt')).toHaveText(euro.format(10))
   await expect(amount(page, 'Offen')).toHaveText(euro.format(55))
-  await expect(amount(page, 'Entwürfe (nicht finalisiert)')).toHaveText(euro.format(7.58))
-  await expect(amount(page, 'Eltern')).toHaveText('2')
-  await expect(amount(page, 'Kinder')).toHaveText('2')
-  await expect(page.getByRole('article', { name: 'Kinder', exact: true })).toContainText('davon aktiv: 1')
-  await expect(page.getByRole('article', { name: 'Bezahlt', exact: true })).toContainText(
-    '1 Zahlung ohne bestätigten Zahlungstag: 5,00',
-  )
-  await expect(page.getByRole('article', { name: 'Offen', exact: true })).toContainText('1 Rechnung überfällig · 30,00')
+  await expect(amount(page, 'Überfällig')).toHaveText(euro.format(30))
+  await expect(amount(page, monthCard)).toHaveText(euro.format(0))
+  await expect(amount(page, 'Aktive Lernende')).toHaveText('1')
+  await expect(page.locator('.dashboard-drafts')).toHaveText(`1 Entwurf · ${euro.format(7.58)}`)
+  await expect(page.locator('.dashboard-chart-note')).toContainText('1 Zahlung ohne bestätigten Zahlungstag: 5,00')
+  await expect(page.getByRole('article', { name: 'Überfällig', exact: true })).toContainText('1 überfällige Rechnung')
   await expect(page.getByRole('heading', { name: 'Noch nicht gezahlt (2)', exact: true })).toBeVisible()
   await expect(page.locator('.dashboard-open-row__person > strong')).toHaveText(['2026-0001-a', '2026-0002-a'])
   await expect(page.locator('.dashboard-open-row').first()).toContainText('2 Tage überfällig')
@@ -66,21 +68,49 @@ test('3.AP3: offene Rechnung öffnet per Enter die ausgewählte Rechnungsansicht
   await expect(page.getByRole('button', { name: '2026-0002-a', exact: true })).toBeFocused()
 })
 
-test('3.AP3: Jahresauswahl wechselt Zahlungseingang, Monatswerte und zugängliche Texttabelle', async ({ page }) => {
-  await seed(page, dashboardFixture())
-  const year = page.getByRole('combobox', { name: 'Jahr für Zahlungseingang', exact: true })
+test('Laufender Monat, offene Restbeträge und aktive Erwachsene bleiben von der Diagrammauswahl unabhängig', async ({
+  page,
+}) => {
+  let state = dashboardFixture()
+  const partial = state.payments[0]
+  state.payments.push(
+    { ...partial, id: 'september-one', paidAt: '2026-09-14', amountCents: 355 },
+    { ...partial, id: 'september-two', paidAt: '2026-09-15', amountCents: 645 },
+  )
+  state = createCorrectionDraft(state, state.invoices[0].id, 'Text berichtigen', documentAt)
+  state = requireSuccess(
+    saveStudentState(state, {
+      ...state.students[0],
+      id: 'dashboard-adult',
+      name: 'Erwachsene Testperson',
+      billingCode: '',
+      guardianIds: [],
+      selfPayer: true,
+    }),
+  )
+  await seed(page, state)
+  // Nachgerechnet: 30 € Originalanspruch plus 40 € abzüglich 10 €, 5 €, 3,55 € und 6,45 €.
+  await expect(amount(page, 'Offen')).toHaveText(euro.format(45))
+  await expect(amount(page, 'Überfällig')).toHaveText(euro.format(30))
+  await expect(amount(page, 'Aktive Lernende')).toHaveText('2')
+  await expect(page.locator('.dashboard-drafts')).toHaveText(`2 Entwürfe · ${euro.format(37.58)}`)
+  await expect(amount(page, monthCard)).toHaveText(euro.format(10))
+  await expect(page.getByRole('article', { name: monthCard })).toContainText('2 bestätigte Eingänge')
+  const year = page.getByRole('combobox', { name: 'Diagrammjahr', exact: true })
   await expect(year.locator('option')).toHaveText(['2026', '2025'])
   const table = page.getByRole('table', { name: /Zahlungseingang pro Monat/ })
   await expect(table.locator('tbody tr')).toHaveCount(12)
   await expect(table.getByRole('row', { name: /Februar/ })).toContainText(euro.format(10))
+  await expect(table.getByRole('row', { name: /September/ })).toContainText(euro.format(10))
+  await expect(page.locator('.dashboard-average')).toContainText(`Jahressumme ${euro.format(20)}`)
   await year.selectOption('2025')
-  await expect(amount(page, 'Bezahlt')).toHaveText(euro.format(50))
-  await expect(amount(page, 'Offen')).toHaveText(euro.format(55))
+  await expect(amount(page, monthCard)).toHaveText(euro.format(10))
+  await expect(amount(page, 'Offen')).toHaveText(euro.format(45))
   await expect(table).toHaveAccessibleName(/2025/)
   await expect(table.getByRole('row', { name: /Dezember/ })).toContainText(euro.format(50))
   await expect(page.locator('.dashboard-chart__month--empty')).toHaveCount(11)
   await year.selectOption('2026')
-  await expect(amount(page, 'Bezahlt')).toHaveText(euro.format(10))
+  await expect(amount(page, monthCard)).toHaveText(euro.format(10))
 })
 
 test('3.AP3: leerer Einstieg, Namenshinweis und Person anlegen sind bedienbar', async ({ page }) => {
@@ -91,10 +121,9 @@ test('3.AP3: leerer Einstieg, Namenshinweis und Person anlegen sind bedienbar', 
   await expect(
     page.getByText('1 Einstellungen ausfüllen · 2 Person anlegen · 3 Erste Rechnung erstellen'),
   ).toBeVisible()
-  await expect(
-    page.getByRole('combobox', { name: 'Jahr für Zahlungseingang', exact: true }).locator('option'),
-  ).toHaveText(['2026'])
+  await expect(page.getByRole('combobox', { name: 'Diagrammjahr', exact: true }).locator('option')).toHaveText(['2026'])
   await expect(page.locator('.dashboard-chart__month--empty')).toHaveCount(12)
+  await expect(page.getByRole('heading', { name: 'Keine offenen Forderungen' })).toBeVisible()
   await expect(page.locator('.dashboard-backup')).toHaveCount(0)
   await page.getByRole('button', { name: 'Neue Rechnung', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Neue Rechnung', exact: true })).toBeVisible()
@@ -112,7 +141,7 @@ test('3.AP3: leerer Einstieg, Namenshinweis und Person anlegen sind bedienbar', 
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await navigation(page).getByRole('button', { name: 'Dashboard', exact: true }).click()
-  await expect(amount(page, 'Eltern')).toHaveText('1')
+  await expect(amount(page, 'Aktive Lernende')).toHaveText('0')
   expect(parseBackup((await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY))!).guardians[0].name).toBe(
     'Neue Familie',
   )
@@ -130,6 +159,32 @@ test('3.AP3: acht Vorschauzeilen führen zur vollständigen offenen Liste mit St
   await expect(page.locator('.invoice-detail')).toHaveCount(0)
 })
 
+test('Offen und Überfällig öffnen reproduzierbar die passende Liste mit Tastaturfokus', async ({ page }) => {
+  await seed(page, dashboardFixture())
+  const dashboard = navigation(page).getByRole('button', { name: 'Dashboard', exact: true })
+  const status = page.getByRole('group', { name: 'Statusfilter' })
+  const filter = (label: string) => status.getByRole('button', { name: new RegExp(`^${label} `) })
+  const search = page.getByRole('searchbox', { name: 'Rechnungen durchsuchen' })
+  const rows = page.locator('.invoice-list-table .invoice-data-row')
+  await page.getByRole('button', { name: /^Offene Rechnungen anzeigen/ }).press('Enter')
+  await expect(filter('Offen')).toBeFocused()
+  await expect(filter('Offen')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveCount(2)
+  await search.fill('keine Treffer')
+  await filter('Entwurf').click()
+  await dashboard.click()
+  await page.getByRole('button', { name: /^Offene Rechnungen anzeigen/ }).click()
+  await expect(filter('Offen')).toHaveAttribute('aria-pressed', 'true')
+  await expect(search).toHaveValue('')
+  await expect(rows).toHaveCount(2)
+  await dashboard.click()
+  await page.getByRole('button', { name: /^Überfällige Rechnungen anzeigen/ }).click()
+  await expect(filter('Überfällig')).toBeFocused()
+  await expect(filter('Überfällig')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('2026-0001-a')
+})
+
 test('3.AP3: Dashboard-Backup exportiert den bestätigten Bestand und entfernt die Erinnerung', async ({ page }) => {
   const fixture = dashboardFixture()
   await seed(page, fixture)
@@ -140,8 +195,9 @@ test('3.AP3: Dashboard-Backup exportiert den bestätigten Bestand und entfernt d
   await expect(page.locator('.dashboard-backup')).toHaveCount(0)
   await page.reload()
   await expect(page.locator('.dashboard-backup')).toHaveCount(0)
-  await page.evaluate(() =>
-    localStorage.setItem('riffrechnung-v4-last-export-at', new Date('2026-08-16T12:00:00').toISOString()),
+  await page.evaluate(
+    (key) => localStorage.setItem(key, new Date('2026-08-16T12:00:00').toISOString()),
+    LAST_BACKUP_AT_KEY,
   )
   await page.reload()
   await expect(page.locator('.dashboard-backup')).toBeVisible()
@@ -153,9 +209,9 @@ test('3.AP3: Demo-Zahlen stimmen und die Backup-Erinnerung bleibt aus', async ({
   const before = await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)
   await page.getByRole('button', { name: 'Mit Beispieldaten testen', exact: true }).click()
   const expected = dashboardStats(createDemoState(dashboardNow), dashboardNow)
-  await expect(amount(page, 'Bezahlt')).toHaveText(euro.format(expected.paid.yearCents / 100))
+  await expect(amount(page, monthCard)).toHaveText(euro.format(expected.paid.currentMonth.cents / 100))
   await expect(amount(page, 'Offen')).toHaveText(euro.format(expected.open.totalCents / 100))
-  await expect(amount(page, 'Entwürfe (nicht finalisiert)')).toHaveText(euro.format(expected.drafts.totalCents / 100))
+  await expect(page.locator('.dashboard-drafts')).toContainText(euro.format(expected.drafts.totalCents / 100))
   await expect(page.locator('.dashboard-backup')).toHaveCount(0)
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBe(before)
 })
@@ -173,7 +229,7 @@ test('3.AP3: Wiederherstellung und Zurücksetzen führen auf das Dashboard', asy
   await expect(page.locator('.dashboard-page')).toBeVisible()
   await expect(amount(page, 'Offen')).toHaveText(euro.format(55))
   // Exercise the explicit confirmation in a fresh profile as well.
-  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4173' })
+  const context = await browser.newContext({ baseURL: testOrigin })
   try {
     const fresh = await context.newPage()
     await fresh.goto('/')
@@ -207,10 +263,11 @@ for (const width of [320, 390, 768, 1024, 1181, 1280, 1440, 1920])
       )
       await seed(page, large)
       const stats = dashboardStats(large, dashboardNow)
-      const values = [stats.open.totalCents, stats.paid.yearCents, stats.drafts.totalCents]
+      const values = [stats.open.totalCents, stats.open.overdueCents, stats.paid.currentMonth.cents]
         .map((cents) => euro.format(cents / 100))
-        .concat('2', '2')
+        .concat(String(stats.people.activeStudents))
       await expect(page.locator('.dashboard-stat__value')).toHaveText(values)
+      await expect(page.locator('.dashboard-drafts')).toContainText(euro.format(stats.drafts.totalCents / 100))
       await page.evaluate(() => document.fonts.ready)
       expect(
         await page.locator('.dashboard-stat__value').evaluateAll((nodes) =>
@@ -250,7 +307,9 @@ for (const width of [320, 390, 768, 1024, 1181, 1280, 1440, 1920])
     })
   }
 
-test('Dashboard: Bento, Diagrammhöhe, Zukunftsmonate und verdichtete Fälligkeit', async ({ page }) => {
+test('Dashboard: vier Kennzahlen nebeneinander, Diagrammhöhe, Zukunftsmonate und nächste Fälligkeit', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 960 })
   await seed(page, dashboardFixture())
   await expect(page.locator('.dashboard-stat__next')).toContainText('20.09.26 · in 4 Tagen')
@@ -263,21 +322,23 @@ test('Dashboard: Bento, Diagrammhöhe, Zukunftsmonate und verdichtete Fälligkei
       list: rect('.dashboard-unpaid').height,
       chart: rect('.dashboard-monthly').height,
       plot: rect('.dashboard-chart__track').height,
-      hero: { top: rect('.dashboard-stat--open').top, bottom: rect('.dashboard-stat--open').bottom },
-      paid: { top: rect('.dashboard-stat--paid').top },
-      people: { bottom: rect('.dashboard-people').bottom },
+      cards: Array.from(grid.querySelectorAll('.dashboard-stat'), (card) => {
+        const bounds = card.getBoundingClientRect()
+        return { left: bounds.left, top: bounds.top, bottom: bounds.bottom }
+      }),
     }
   })
   expect(geometry.list).toBe(geometry.chart)
   expect(geometry.plot).toBeGreaterThanOrEqual(260)
-  expect(geometry.hero.top).toBe(geometry.paid.top)
-  expect(geometry.hero.bottom).toBe(geometry.people.bottom)
+  expect(new Set(geometry.cards.map(({ top }) => top)).size).toBe(1)
+  expect(new Set(geometry.cards.map(({ bottom }) => bottom)).size).toBe(1)
+  expect(new Set(geometry.cards.map(({ left }) => left)).size).toBe(4)
   await expect(page.locator('.dashboard-chart__value').nth(1)).toHaveText('10,00')
   await expect(page.locator('.dashboard-chart__bar').nth(1)).toHaveAttribute('title', 'Februar: 10,00 €')
   expect(await page.locator('.dashboard-chart-scroll').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(
     true,
   )
-  await page.getByRole('combobox', { name: 'Jahr für Zahlungseingang', exact: true }).selectOption('2025')
+  await page.getByRole('combobox', { name: 'Diagrammjahr', exact: true }).selectOption('2025')
   await expect(page.locator('.dashboard-chart__month--future')).toHaveCount(0)
   await expect(page.locator('.dashboard-average')).toContainText('Ø 4,17')
 })
@@ -285,7 +346,6 @@ test('Dashboard: Bento, Diagrammhöhe, Zukunftsmonate und verdichtete Fälligkei
 test('AP4: Entwurfszahl und schmale Statusfilter sind zugänglich', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await seed(page, dashboardFixture())
-  await page.getByRole('button', { name: 'Navigation öffnen' }).click()
   const invoices = page.locator('.sidebar').getByRole('button', { name: 'Rechnungen', exact: true })
   await expect(invoices).toHaveAccessibleDescription('1 Entwurf')
   await expect(invoices.locator('b')).toHaveAttribute('title', '1 Entwurf')
@@ -308,4 +368,7 @@ test('AP4: leerer Entwurf benennt fehlende Lernende in der Liste', async ({ page
     .click()
   await navigation(page).getByRole('button', { name: 'Rechnungen', exact: true }).click()
   await expect(page.locator('.invoice-data-row').getByText('Noch keine Lernenden gewählt')).toBeVisible()
+  await navigation(page).getByRole('button', { name: 'Dashboard', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Keine offenen Forderungen' })).toBeVisible()
+  await expect(page.locator('.dashboard-drafts')).toContainText('1 Entwurf')
 })
